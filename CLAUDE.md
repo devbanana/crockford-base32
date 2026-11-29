@@ -16,11 +16,12 @@ Compiles TypeScript to JavaScript in the `lib/` directory using the TypeScript c
 
 ### Testing
 ```bash
-npm test                # Run all tests
+npm test                # Run Jest unit tests
 npm run test:cov        # Run tests with coverage report
+npm run test:types      # Build, then type-check test-d/ against the published lib/index.d.ts
 ```
 
-The project uses Jest with ts-jest preset. Coverage thresholds are set to 100% for branches, functions, lines, and statements.
+The project uses Jest with ts-jest preset. Public type contracts (overloads, variant/checksum rules) are asserted at compile time in `test-d/public-api.ts`; add assertions there when changing the public API types. Coverage thresholds are set to 100% for branches, functions, lines, and statements.
 
 To run a single test file:
 ```bash
