@@ -457,6 +457,35 @@ describe('Base32Encoder', () => {
         'some string',
       );
     });
+
+    it('still accepts lowercase ASCII including i, l, and o', () => {
+      expect(CrockfordBase32.decode('ilo').toString('hex')).toBe(
+        CrockfordBase32.decode('110').toString('hex'),
+      );
+    });
+
+    // These characters upper-case (via Unicode rules) into valid alphabet
+    // characters, but are not ASCII and must not be accepted.
+    it.each`
+      character | description
+      ${'ß'}    | ${'sharp s (upper-cases to SS)'}
+      ${'ı'}    | ${'dotless i (upper-cases to I)'}
+      ${'ſ'}    | ${'long s (upper-cases to S)'}
+      ${'ﬀ'}    | ${'ff ligature (upper-cases to FF)'}
+    `(
+      'rejects non-ASCII $description and reports the original character',
+      ({ character }: { character: string }) => {
+        expect(() => CrockfordBase32.decode(`A${character}0`)).toThrow(
+          `Invalid base 32 character found in string: ${character}`,
+        );
+      },
+    );
+
+    it('rejects a non-ASCII character when decoding as a number', () => {
+      expect(() => CrockfordBase32.decode('ß', { asNumber: true })).toThrow(
+        'Invalid base 32 character found in string: ß',
+      );
+    });
   });
 
   describe('when decoding with a checksum', () => {
@@ -583,6 +612,26 @@ describe('Base32Encoder', () => {
       );
     });
 
+    it('rejects a non-ASCII character in the data portion', () => {
+      // 'ſ' upper-cases to 'S'; '04' + check '1' would otherwise be valid
+      expect(() => CrockfordBase32.decode('0ſ41', { checksum: true })).toThrow(
+        'Invalid base 32 character found in string: ſ',
+      );
+    });
+
+    it.each`
+      character | description
+      ${'ı'}    | ${'dotless i (upper-cases to I, then 1)'}
+      ${'ß'}    | ${'sharp s (upper-cases to SS)'}
+    `(
+      'throws InvalidChecksumCharacterError for non-ASCII $description in the check position',
+      ({ character }: { character: string }) => {
+        expect(() =>
+          CrockfordBase32.decode(`04${character}`, { checksum: true }),
+        ).toThrow(InvalidChecksumCharacterError);
+      },
+    );
+
     it('rejects U in the data portion when checksum is enabled', () => {
       // The check symbol is the LAST char only; an earlier U is still invalid
       expect(() => CrockfordBase32.decode('UA0', { checksum: true })).toThrow(
@@ -675,6 +724,11 @@ describe('Base32Encoder', () => {
       expect(CrockfordBase32.verify('UAX')).toBe(false);
     });
 
+    it('returns false when a non-ASCII character stands in for the check symbol', () => {
+      // '04I' verifies; dotless 'ı' upper-cases to 'I' but must not count
+      expect(CrockfordBase32.verify('04ı')).toBe(false);
+    });
+
     it('returns false for a "U" check symbol that does not match', () => {
       // 'U' = 36; for empty data, checksum is 0, so 'U' alone is a mismatch
       expect(CrockfordBase32.verify('U')).toBe(false);
@@ -706,6 +760,12 @@ describe('Base32Encoder', () => {
       const result = CrockfordBase32.decode('', { variant: 'ulid' });
       expect(result.length).toBe(0);
       expect(result.toString('hex')).toBe('');
+    });
+
+    it('rejects a non-ASCII character that upper-cases into the alphabet', () => {
+      expect(() => CrockfordBase32.decode('0ı', { variant: 'ulid' })).toThrow(
+        'Invalid base 32 character found in string: ı',
+      );
     });
 
     it('can decode as number', () => {

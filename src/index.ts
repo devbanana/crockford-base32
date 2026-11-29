@@ -105,11 +105,11 @@ export class CrockfordBase32 {
     input: string,
     options?: DecodeAsNumberOptions | DecodeAsBufferOptions,
   ): bigint | Buffer {
-    // 1. Translate input to all uppercase
+    // 1. Translate ASCII letters to uppercase
     // 2. Translate I, L, and O to valid base 32 characters
     // 3. Remove all hyphens
     input = input
-      .toUpperCase()
+      .replace(/[a-z]/g, character => character.toUpperCase())
       .replace(/O/g, '0')
       .replace(/[IL]/g, '1')
       .replace(/-+/g, '');
