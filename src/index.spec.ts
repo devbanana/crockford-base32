@@ -290,6 +290,83 @@ describe('Base32Encoder', () => {
     });
   });
 
+  describe('when encoding a Uint8Array', () => {
+    it('can encode a multiple of 5 bits', () => {
+      expect(
+        CrockfordBase32.encode(new Uint8Array([0xa6, 0xe5, 0x63, 0x34, 0x5f])),
+      ).toBe('MVJP6D2Z');
+    });
+
+    it('can encode a single byte', () => {
+      expect(CrockfordBase32.encode(new Uint8Array([0x74]))).toBe('EG');
+    });
+
+    it('does not strip off leading zeros', () => {
+      expect(CrockfordBase32.encode(new Uint8Array([0, 0, 0xa9]))).toBe(
+        '000AJ',
+      );
+    });
+
+    it('can encode an empty Uint8Array', () => {
+      expect(CrockfordBase32.encode(new Uint8Array([]))).toBe('');
+    });
+
+    it('encodes the same as an equivalent Buffer', () => {
+      const hex = '017cb3b93bcb40b6147d7813c5ad2339';
+      const buffer = Buffer.from(hex, 'hex');
+      const bytes = new Uint8Array(buffer);
+      expect(CrockfordBase32.encode(bytes)).toBe(
+        CrockfordBase32.encode(buffer),
+      );
+      expect(CrockfordBase32.encode(bytes)).toBe('05YB7E9VSD0BC53XF09WBB9374');
+    });
+
+    it('encodes only the bytes in view for a subarray', () => {
+      // The view covers [0x74, 0x65, 0x73, 0x74] ('test') inside a larger
+      // backing ArrayBuffer, so its byteOffset is non-zero.
+      const backing = new Uint8Array([0xff, 0x74, 0x65, 0x73, 0x74, 0xff]);
+      const view = backing.subarray(1, 5);
+      expect(view.byteOffset).toBe(1);
+      expect(CrockfordBase32.encode(view)).toBe('EHJQ6X0');
+    });
+
+    it("doesn't modify the input", () => {
+      const bytes = new Uint8Array([0x74, 0x65, 0x73, 0x74]);
+      expect(CrockfordBase32.encode(bytes)).toBe('EHJQ6X0');
+      expect(Array.from(bytes)).toEqual([0x74, 0x65, 0x73, 0x74]);
+    });
+
+    it('can encode with a checksum', () => {
+      // 'test' = 0x74 0x65 0x73 0x74; folded mod 37 = 27 -> 'V'
+      expect(
+        CrockfordBase32.encode(new Uint8Array([0x74, 0x65, 0x73, 0x74]), {
+          checksum: true,
+        }),
+      ).toBe('EHJQ6X0V');
+    });
+
+    it('can encode with the ulid variant', () => {
+      expect(
+        CrockfordBase32.encode(new Uint8Array([0xff]), { variant: 'ulid' }),
+      ).toBe('7Z');
+    });
+
+    it('can encode a real ULID with the ulid variant', () => {
+      const bytes = new Uint8Array(
+        Buffer.from('017fda34a528414b9c8bd0276c4d0496', 'hex'),
+      );
+      expect(CrockfordBase32.encode(bytes, { variant: 'ulid' })).toBe(
+        '01FZD39998855SS2YG4XP4T14P',
+      );
+    });
+
+    it('round-trips through decode', () => {
+      const bytes = new Uint8Array([0x00, 0x12, 0x34, 0x56, 0x78, 0x9a]);
+      const decoded = CrockfordBase32.decode(CrockfordBase32.encode(bytes));
+      expect(Array.from(decoded)).toEqual(Array.from(bytes));
+    });
+  });
+
   describe('when decoding', () => {
     it('can decode a multiple of 5 bits', () => {
       expect(CrockfordBase32.decode('MVJP6D2Z').toString('hex')).toBe(
