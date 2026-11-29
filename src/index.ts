@@ -38,7 +38,7 @@ export class InvalidChecksumError extends Error {
  */
 export class CrockfordBase32 {
   static encode(
-    input: Buffer | Uint8Array | number | bigint,
+    input: Uint8Array | number | bigint,
     options?: EncodeOptions,
   ): string {
     // Buffer is a Uint8Array subclass, so this branch handles both. Copying

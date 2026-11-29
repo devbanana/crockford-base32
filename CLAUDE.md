@@ -46,7 +46,7 @@ ESLint is configured with TypeScript-specific rules and Prettier integration. Th
 ### Single-Class Design
 The entire implementation is contained in a single static class `CrockfordBase32` in `src/index.ts`. This class exports two main public methods:
 
-- `encode(input: Buffer | Uint8Array | number | bigint): string` - Encodes input to Base32 string
+- `encode(input: Uint8Array | number | bigint): string` - Encodes input to Base32 string (Buffer is accepted as a Uint8Array subclass)
 - `decode(input: string, options?: { asNumber: boolean }): Buffer | bigint` - Decodes Base32 string to Buffer or bigint
 
 ### Algorithm Details
