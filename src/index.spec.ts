@@ -666,6 +666,58 @@ describe('Base32Encoder', () => {
     });
   });
 
+  // Test vectors from draft-crockford-davis-base32-for-humans-01, Appendix B
+  // (https://datatracker.ietf.org/doc/html/draft-crockford-davis-base32-for-humans-01).
+  // They pin two conventions that are easy to "fix" by mistake:
+  //   1. Padding bits go on the right (least-significant end).
+  //   2. The check symbol is the ORIGINAL value mod 37, excluding padding bits,
+  //      not the value of the padded symbols. E.g. 123456789 (32 bits, 3 pad
+  //      bits) gets 123456789 % 37 = 36 -> 'U'; the padded-symbol convention
+  //      would give (123456789 * 8) % 37 = 29 -> 'X'. Same reason 0xff is ZW~,
+  //      not ZWN.
+  describe('when using the Crockford/Davis draft test vectors', () => {
+    it.each([
+      ['f', 'CR'],
+      ['fo', 'CSQG'],
+      ['foo', 'CSQPY'],
+      ['foob', 'CSQPYRG'],
+      ['fooba', 'CSQPYRK1'],
+      ['foobar', 'CSQPYRK1E8'],
+      ['test', 'EHJQ6X0'],
+    ])('encodes %p as %p', (input, expected) => {
+      expect(CrockfordBase32.encode(Buffer.from(input))).toBe(expected);
+      expect(CrockfordBase32.decode(expected).toString()).toBe(input);
+    });
+
+    it.each([
+      ['foobar', 'CSQPYRK1E86'],
+      ['test', 'EHJQ6X0V'],
+    ])('encodes %p with a checksum as %p', (input, expected) => {
+      expect(
+        CrockfordBase32.encode(Buffer.from(input), { checksum: true }),
+      ).toBe(expected);
+      expect(
+        CrockfordBase32.decode(expected, { checksum: true }).toString(),
+      ).toBe(input);
+    });
+
+    it('encodes the integer 123456789 with an extended-alphabet checksum', () => {
+      expect(CrockfordBase32.encode(123456789, { checksum: true })).toBe(
+        '0XDWT58U',
+      );
+      expect(
+        CrockfordBase32.decode('0XDWT58U', { checksum: true, asNumber: true }),
+      ).toBe(123456789n);
+    });
+
+    it('decodes the normalization vectors', () => {
+      expect(CrockfordBase32.decode('CSQPY-RK1E8').toString()).toBe('foobar');
+      expect(CrockfordBase32.decode('csqpyrkle8').toString()).toBe('foobar');
+      expect(CrockfordBase32.decode('csqpyrkie8').toString()).toBe('foobar');
+      expect(CrockfordBase32.decode('ehjq6xo').toString()).toBe('test');
+    });
+  });
+
   describe('when verifying', () => {
     it('returns true for a valid checksummed string', () => {
       expect(CrockfordBase32.verify('ZW~')).toBe(true);

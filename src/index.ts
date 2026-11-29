@@ -88,9 +88,10 @@ export class CrockfordBase32 {
   }
 
   private static computeChecksum(bytes: Iterable<number>): string {
-    // Crockford's check symbol is value mod 37, where value is the number the
-    // symbols represent. Fold byte-by-byte to avoid materializing a bigint;
-    // acc stays < 37 so (acc * 256 + byte) fits comfortably in a JS number.
+    // Compute the check symbol from the original bytes as a big-endian integer,
+    // excluding encoding padding bits.
+    // Fold byte-by-byte to avoid materializing a bigint; acc stays < 37 so
+    // (acc * 256 + byte) fits comfortably in a JS number.
     let acc = 0;
     for (const byte of bytes) {
       acc = (acc * 256 + byte) % 37;

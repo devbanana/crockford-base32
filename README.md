@@ -112,6 +112,28 @@ CrockfordBase32.decode('ZW~', { checksum: true }).toString('hex'); // ff
 CrockfordBase32.decode('ZW~', { checksum: true, asNumber: true }); // 255n
 ```
 
+### What the check symbol covers
+
+When the input's bit length isn't a multiple of 5, the encoder pads zero bits
+on the right. The check symbol is computed from the **original value,
+excluding those padding bits**, not from the value of the padded symbols. That
+is why `0xff` encodes as `ZW~` (`255 mod 37 = 33`) rather than `ZWN`
+(`ZW` as symbols is `1020`, and `1020 mod 37 = 21`).
+
+Crockford's original page doesn't say which convention applies to padded
+input. This library follows
+[draft-crockford-davis-base32-for-humans-01][crockford-davis-draft]
+(Crockford and Davis, April 2026). The draft specifies right-padding, and its
+checksummed test vectors (`foobar` → `CSQPYRK1E86`, `test` → `EHJQ6X0V`,
+`123456789` → `0XDWT58U`) only match the original-value convention. The
+library's tests include all of the draft's vectors. The draft has since
+expired and has no formal IETF standing, but it is the most authoritative
+statement of the convention available.
+
+[crockford-davis-draft]: https://datatracker.ietf.org/doc/html/draft-crockford-davis-base32-for-humans-01
+
+### Normalization
+
 The same hyphen, case, and `I`/`L`/`O` normalization that applies to
 unchecksummed input also applies to checksummed input, including the
 trailing check symbol:
