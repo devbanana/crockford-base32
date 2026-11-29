@@ -38,14 +38,16 @@ export class InvalidChecksumError extends Error {
  */
 export class CrockfordBase32 {
   static encode(
-    input: Buffer | number | bigint,
+    input: Uint8Array | number | bigint,
     options?: EncodeOptions,
   ): string {
-    if (input instanceof Buffer) {
-      input = Buffer.from(input);
-    } else {
-      input = this.createBuffer(input);
-    }
+    // Buffer is a Uint8Array subclass, so this branch handles both. Copying
+    // into a Buffer leaves the caller's bytes untouched and gives the rest
+    // of the encoder a single type to work with.
+    const bytes =
+      input instanceof Uint8Array
+        ? Buffer.from(input)
+        : this.createBuffer(input);
 
     const variant = options?.variant ?? 'crockford';
     const checksum = options?.checksum ?? false;
@@ -54,14 +56,14 @@ export class CrockfordBase32 {
       if (checksum) {
         throw new Error('Checksums are not supported with the ulid variant');
       }
-      return this.encodeUlid(input);
+      return this.encodeUlid(bytes);
     }
 
     const output: number[] = [];
     let bitsRead = 0;
     let buffer = 0;
 
-    for (const byte of input) {
+    for (const byte of bytes) {
       // Add current byte to start of buffer
       buffer = (buffer << 8) | byte;
       bitsRead += 8;
@@ -79,7 +81,7 @@ export class CrockfordBase32 {
     let result = output.map(byte => characters.charAt(byte)).join('');
 
     if (checksum) {
-      result += this.computeChecksum(input);
+      result += this.computeChecksum(bytes);
     }
 
     return result;

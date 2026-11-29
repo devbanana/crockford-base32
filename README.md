@@ -16,6 +16,9 @@ const { CrockfordBase32 } = require('crockford-base32');
 CrockfordBase32.encode(Buffer.from('some string')); // EDQPTS90EDT74TBECW
 CrockfordBase32.decode('EDQPTS90EDT74TBECW').toString(); // some string
 
+// encode() also accepts a Uint8Array
+CrockfordBase32.encode(new TextEncoder().encode('some string')); // EDQPTS90EDT74TBECW
+
 // It will ignore hyphens
 CrockfordBase32.decode('EDQPTS-90EDT7-4TBECW').toString(); // some string
 

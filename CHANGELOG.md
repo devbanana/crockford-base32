@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   validation — returns `true`/`false` instead of throwing.
 - Exported `InvalidChecksumCharacterError` and `InvalidChecksumError`
   classes for `instanceof` discrimination of `decode()` checksum failures.
+- `encode()` now accepts a `Uint8Array` in addition to `Buffer`, `number`,
+  or `bigint`. The input is copied, so the caller's bytes are never
+  modified. `decode()` still returns a `Buffer`.
 
 ### Fixed
 

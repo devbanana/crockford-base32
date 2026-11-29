@@ -60,8 +60,33 @@ const encodedBigint = CrockfordBase32.encode(255n);
 type EncodeNumberReturnsString = Assert<IsExact<typeof encodedNumber, string>>;
 type EncodeBigintReturnsString = Assert<IsExact<typeof encodedBigint, string>>;
 
+const bytes = new Uint8Array([0xff]);
+const encodedUint8Array = CrockfordBase32.encode(bytes);
+const encodedUint8ArrayChecksum = CrockfordBase32.encode(bytes, {
+  checksum: true,
+});
+const encodedUint8ArrayUlid = CrockfordBase32.encode(bytes, {
+  variant: 'ulid',
+});
+
+type EncodeUint8ArrayReturnsString = Assert<
+  IsExact<typeof encodedUint8Array, string>
+>;
+type EncodeUint8ArrayChecksumReturnsString = Assert<
+  IsExact<typeof encodedUint8ArrayChecksum, string>
+>;
+type EncodeUint8ArrayUlidReturnsString = Assert<
+  IsExact<typeof encodedUint8ArrayUlid, string>
+>;
+
+// @ts-expect-error checksums are only valid for the crockford variant.
+CrockfordBase32.encode(bytes, { variant: 'ulid', checksum: true });
+
 // @ts-expect-error strings are not a supported input type.
 CrockfordBase32.encode('ff');
+
+// @ts-expect-error only byte arrays are supported, not other typed arrays.
+CrockfordBase32.encode(new Uint16Array([0xff]));
 
 // ULID rejects the checksum option entirely, whatever its value.
 // @ts-expect-error checksums are only valid for the crockford variant.

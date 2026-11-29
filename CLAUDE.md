@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-This is a TypeScript implementation of Douglas Crockford's Base 32 encoding algorithm (https://www.crockford.com/base32.html). The library provides encoding and decoding capabilities for Buffers, numbers, and bigints.
+This is a TypeScript implementation of Douglas Crockford's Base 32 encoding algorithm (https://www.crockford.com/base32.html). The library provides encoding and decoding capabilities for Buffers, Uint8Arrays, numbers, and bigints. (Uint8Array is accepted by `encode()` only; `decode()` returns a Buffer.)
 
 ## Development Commands
 
@@ -46,7 +46,7 @@ ESLint is configured with TypeScript-specific rules and Prettier integration. Th
 ### Single-Class Design
 The entire implementation is contained in a single static class `CrockfordBase32` in `src/index.ts`. This class exports two main public methods:
 
-- `encode(input: Buffer | number | bigint): string` - Encodes input to Base32 string
+- `encode(input: Uint8Array | number | bigint): string` - Encodes input to Base32 string (Buffer is accepted as a Uint8Array subclass)
 - `decode(input: string, options?: { asNumber: boolean }): Buffer | bigint` - Decodes Base32 string to Buffer or bigint
 
 ### Algorithm Details
@@ -78,4 +78,4 @@ The entire implementation is contained in a single static class `CrockfordBase32
 
 3. **Type Overloads**: The `decode` method uses TypeScript overloads to provide proper type inference based on the `asNumber` option.
 
-4. **Buffer Immutability**: The encode method creates a copy of input Buffers to avoid modifying the original.
+4. **Buffer Immutability**: The encode method copies input Buffers and Uint8Arrays into a new Buffer to avoid modifying the original.
