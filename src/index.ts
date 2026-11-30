@@ -146,26 +146,18 @@ export class CrockfordBase32 {
     // 1. Translate ASCII letters to uppercase
     // 2. Translate I, L, and O to valid base 32 characters
     // 3. Remove all hyphens
-    // Track where each remaining character came from so errors can point
-    // into the original input.
+    // Every step but the last maps one UTF-16 unit to one unit, so a unit's
+    // position in `normalized` maps back to `original` by skipping hyphens.
+    // Callers walk `normalized` by unit, not by code point: removing a hyphen
+    // can put two lone surrogates side by side, and iterating by code point
+    // would pair them. Any surrogate unit is invalid, so the walk stops at
+    // the first one and the error is built from `original`.
     const original = input;
-    const offsets: number[] = [];
-    // Keep characters as an array: joining them into a string would let
-    // surrogates on either side of a hyphen pair up into a bogus code point.
-    const normalized: string[] = [];
-    let offset = 0;
-    for (const character of original) {
-      if (character !== '-') {
-        normalized.push(
-          character
-            .replace(/[a-z]/, letter => letter.toUpperCase())
-            .replace('O', '0')
-            .replace(/[IL]/, '1'),
-        );
-        offsets.push(offset);
-      }
-      offset += character.length;
-    }
+    const normalized = original
+      .replace(/[a-z]/g, letter => letter.toUpperCase())
+      .replace(/O/g, '0')
+      .replace(/[IL]/g, '1')
+      .replace(/-+/g, '');
 
     const variant = options?.variant ?? 'crockford';
     const checksum = options?.checksum ?? false;
@@ -177,42 +169,49 @@ export class CrockfordBase32 {
       if (options?.strict !== undefined) {
         throw new Error('Strict mode is not supported with the ulid variant');
       }
-      return this.decodeUlid(normalized, original, offsets, options);
+      return this.decodeUlid(normalized, original, options);
     }
 
     let providedCheck: string | null = null;
+    let dataLength = normalized.length;
     if (checksum) {
-      if (normalized.length === 0) {
+      if (dataLength === 0) {
         throw new InvalidChecksumCharacterError(
           'Cannot validate checksum: input is empty',
         );
       }
 
-      // The last code point, not the last UTF-16 unit, so astral characters
-      // are reported whole.
-      const last = normalized.pop() as string;
+      const last = normalized.charAt(dataLength - 1);
       if ((characters + checksumCharacters).indexOf(last) === -1) {
+        // Report the whole character as typed: an astral character whose
+        // halves are adjacent in the original input, never two halves that
+        // only met when a hyphen was removed.
+        const index = this.originalIndex(original, dataLength - 1);
+        const start =
+          /[\uDC00-\uDFFF]/.test(original.charAt(index)) &&
+          /[\uD800-\uDBFF]/.test(original.charAt(index - 1))
+            ? index - 1
+            : index;
+        const character = original.slice(start, index + 1);
         throw new InvalidChecksumCharacterError(
-          `Invalid checksum character: ${last}`,
-          last,
+          `Invalid checksum character: ${character}`,
+          character,
         );
       }
 
       providedCheck = last;
+      dataLength--;
     }
-
-    let position = 0;
 
     const output: number[] = [];
     let bitsRead = 0;
     let buffer = 0;
 
-    for (const character of normalized) {
-      const byte = characters.indexOf(character);
+    for (let position = 0; position < dataLength; position++) {
+      const byte = characters.indexOf(normalized.charAt(position));
       if (byte === -1) {
-        throw this.invalidCharacter(original, offsets[position]);
+        throw this.invalidCharacter(original, position);
       }
-      position++;
 
       bitsRead += 5;
 
@@ -306,9 +305,8 @@ export class CrockfordBase32 {
   }
 
   private static decodeUlid(
-    input: string[],
+    input: string,
     original: string,
-    offsets: number[],
     options?: DecodeAsNumberOptions | DecodeAsBufferOptions,
   ): bigint | Buffer {
     // Empty encoded data represents no bytes; asNumber has no empty numeric
@@ -320,14 +318,12 @@ export class CrockfordBase32 {
     // ULID variant uses modulo-based decoding (reverse of encoding)
     // Treat the base32 string as a number in base 32
     let value = 0n;
-    let position = 0;
 
-    for (const character of input) {
-      const digit = characters.indexOf(character);
+    for (let position = 0; position < input.length; position++) {
+      const digit = characters.indexOf(input.charAt(position));
       if (digit === -1) {
-        throw this.invalidCharacter(original, offsets[position]);
+        throw this.invalidCharacter(original, position);
       }
-      position++;
       value = value * 32n + BigInt(digit);
     }
 
@@ -365,14 +361,36 @@ export class CrockfordBase32 {
     return this.asBuffer(output);
   }
 
+  /**
+   * Builds the error for the invalid unit at `position` in the normalized
+   * (hyphen-free) input, reporting the character as it appears in
+   * `original`. Only the throw path pays for mapping the position back.
+   */
   private static invalidCharacter(
     original: string,
-    index: number,
+    position: number,
   ): InvalidCharacterError {
+    const index = this.originalIndex(original, position);
+    // The walk stops at the first surrogate unit, so a valid pair is always
+    // reached at its high half and codePointAt returns it whole. A lone
+    // surrogate comes back alone.
     const character = String.fromCodePoint(
       original.codePointAt(index) as number,
     );
     return new InvalidCharacterError(character, index);
+  }
+
+  /** Maps a unit position in the hyphen-free input back to `original`. */
+  private static originalIndex(original: string, position: number): number {
+    let remaining = position;
+    for (let index = 0; ; index++) {
+      if (original.charAt(index) !== '-') {
+        if (remaining === 0) {
+          return index;
+        }
+        remaining--;
+      }
+    }
   }
 
   private static createBuffer(input: number | bigint): Buffer {
