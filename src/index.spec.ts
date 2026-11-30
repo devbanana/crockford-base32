@@ -2,6 +2,7 @@ import {
   CrockfordBase32,
   InvalidChecksumCharacterError,
   InvalidChecksumError,
+  NonCanonicalInputError,
 } from './index';
 import { Buffer } from 'buffer';
 
@@ -718,6 +719,183 @@ describe('Base32Encoder', () => {
     });
   });
 
+  describe('when decoding in strict mode', () => {
+    // Strict mode accepts only strings the encoder could have produced: the
+    // trailing padding bits must be zero, and at most 4 bits may be left
+    // over (so data lengths of 1, 3, or 6 mod 8 characters are impossible).
+    const strict = { strict: true } as const;
+
+    describe('rejects non-canonical input', () => {
+      it.each([
+        ['ZZ', 'non-zero padding bits'],
+        ['ZX', 'non-zero padding bits'],
+        ['CSQPYRK1E9', 'non-zero padding bits'],
+        ['0', 'a leftover character'],
+        ['000', 'a leftover character'],
+        ['000000', 'a leftover character'],
+        ['000000000', 'a leftover character'],
+        ['ZZZ', 'a leftover character'],
+      ])('rejects %p (%s)', input => {
+        expect(() => CrockfordBase32.decode(input, strict)).toThrowError(
+          NonCanonicalInputError,
+        );
+      });
+
+      it('rejects non-canonical input when decoding as a number', () => {
+        expect(() =>
+          CrockfordBase32.decode('ZZ', { strict: true, asNumber: true }),
+        ).toThrowError(NonCanonicalInputError);
+      });
+
+      it('rejects non-canonical input that has a matching checksum', () => {
+        // Leniently, 'ZZ' decodes to ff c0, whose check symbol is 'K'.
+        expect(
+          CrockfordBase32.decode('ZZK', { checksum: true }).toString('hex'),
+        ).toBe('ffc0');
+        expect(() =>
+          CrockfordBase32.decode('ZZK', { checksum: true, strict: true }),
+        ).toThrowError(NonCanonicalInputError);
+      });
+
+      it('rejects non-canonical input when the variant is crockford', () => {
+        expect(() =>
+          CrockfordBase32.decode('ZZ', { variant: 'crockford', strict: true }),
+        ).toThrowError(NonCanonicalInputError);
+      });
+    });
+
+    describe('accepts canonical input', () => {
+      it.each([0x00, 0xff, 0xa5])(
+        'round-trips every length from 0 to 10 bytes of 0x%s',
+        fill => {
+          for (let length = 0; length <= 10; length++) {
+            const bytes = Buffer.alloc(length, fill);
+            const encoded = CrockfordBase32.encode(bytes);
+            expect(CrockfordBase32.decode(encoded, strict)).toEqual(bytes);
+          }
+        },
+      );
+
+      it('decodes canonical input to the same bytes as lenient mode', () => {
+        expect(CrockfordBase32.decode('ZW', strict).toString('hex')).toBe('ff');
+        expect(CrockfordBase32.decode('000AJ', strict).toString('hex')).toBe(
+          '0000a9',
+        );
+        expect(CrockfordBase32.decode('CSQPYRK1E8', strict).toString()).toBe(
+          'foobar',
+        );
+      });
+
+      it('decodes an empty string to an empty buffer', () => {
+        expect(CrockfordBase32.decode('', strict)).toEqual(Buffer.from([]));
+      });
+
+      it('decodes canonical input as a number', () => {
+        expect(
+          CrockfordBase32.decode('ZW', { strict: true, asNumber: true }),
+        ).toBe(255n);
+        expect(
+          CrockfordBase32.decode(CrockfordBase32.encode(123456789n), {
+            strict: true,
+            asNumber: true,
+          }),
+        ).toBe(123456789n);
+      });
+
+      it('decodes canonical input with a checksum', () => {
+        expect(
+          CrockfordBase32.decode('ZW~', {
+            checksum: true,
+            strict: true,
+          }).toString('hex'),
+        ).toBe('ff');
+        expect(
+          CrockfordBase32.decode('0XDWT58U', {
+            checksum: true,
+            strict: true,
+            asNumber: true,
+          }),
+        ).toBe(123456789n);
+      });
+
+      it('still applies case, hyphen, and I/L/O normalization', () => {
+        expect(CrockfordBase32.decode('ehjq6x-o', strict).toString()).toBe(
+          'test',
+        );
+        expect(CrockfordBase32.decode('csqpyrkle8', strict).toString()).toBe(
+          'foobar',
+        );
+        expect(CrockfordBase32.decode('csqpyrkie8', strict).toString()).toBe(
+          'foobar',
+        );
+      });
+    });
+
+    describe('still reports other errors', () => {
+      it('rejects invalid characters', () => {
+        expect(() => CrockfordBase32.decode('ZU', strict)).toThrowError(
+          'Invalid base 32 character found in string: U',
+        );
+      });
+
+      it('rejects a mismatched checksum on canonical input', () => {
+        expect(() =>
+          CrockfordBase32.decode('ZW0', { checksum: true, strict: true }),
+        ).toThrowError(InvalidChecksumError);
+      });
+    });
+
+    describe('when strict is false or omitted', () => {
+      it.each([{}, { strict: false }])(
+        'keeps the lenient behaviour with options %p',
+        options => {
+          expect(CrockfordBase32.decode('ZZ', options).toString('hex')).toBe(
+            'ffc0',
+          );
+          expect(
+            CrockfordBase32.decode('000000', options).toString('hex'),
+          ).toBe('00000000');
+          expect(
+            CrockfordBase32.decode('ZZ', { ...options, asNumber: true }),
+          ).toBe(65472n);
+        },
+      );
+    });
+
+    describe('with the ulid variant', () => {
+      it.each([true, false])('rejects strict: %p at runtime', value => {
+        expect(() =>
+          // @ts-expect-error - the type system should reject this combination
+          CrockfordBase32.decode('7Z', {
+            variant: 'ulid',
+            strict: value,
+          }),
+        ).toThrowError('Strict mode is not supported with the ulid variant');
+      });
+    });
+
+    describe('the NonCanonicalInputError class', () => {
+      it('is an Error with its own name', () => {
+        const err = new NonCanonicalInputError('msg');
+        expect(err).toBeInstanceOf(Error);
+        expect(err.name).toBe('NonCanonicalInputError');
+        expect(err.message).toBe('msg');
+      });
+
+      it('is distinct from the checksum errors', () => {
+        let caught: unknown;
+        try {
+          CrockfordBase32.decode('ZZK', { checksum: true, strict: true });
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(NonCanonicalInputError);
+        expect(caught).not.toBeInstanceOf(InvalidChecksumError);
+        expect(caught).not.toBeInstanceOf(InvalidChecksumCharacterError);
+      });
+    });
+  });
+
   describe('when verifying', () => {
     it('returns true for a valid checksummed string', () => {
       expect(CrockfordBase32.verify('ZW~')).toBe(true);
@@ -792,6 +970,44 @@ describe('Base32Encoder', () => {
         CrockfordBase32.verify(null as unknown as string),
       ).not.toThrow();
       expect(CrockfordBase32.verify(null as unknown as string)).toBe(false);
+    });
+
+    describe('in strict mode', () => {
+      // 'ZZK' is 'ZZ' (leniently ff c0) plus that value's check symbol.
+      it('returns true for non-canonical input when strict is omitted or false', () => {
+        expect(CrockfordBase32.verify('ZZK')).toBe(true);
+        expect(CrockfordBase32.verify('ZZK', {})).toBe(true);
+        expect(CrockfordBase32.verify('ZZK', { strict: false })).toBe(true);
+      });
+
+      it('returns false for non-canonical input', () => {
+        expect(CrockfordBase32.verify('ZZK', { strict: true })).toBe(false);
+      });
+
+      it('returns false for input with an impossible length', () => {
+        // '000000' leniently decodes to four zero bytes, whose check symbol
+        // is '0'.
+        expect(CrockfordBase32.verify('0000000')).toBe(true);
+        expect(CrockfordBase32.verify('0000000', { strict: true })).toBe(false);
+      });
+
+      it('returns true for canonical input', () => {
+        expect(CrockfordBase32.verify('ZW~', { strict: true })).toBe(true);
+        expect(CrockfordBase32.verify('0XDWT58U', { strict: true })).toBe(true);
+        expect(CrockfordBase32.verify('ehjq6x-0v', { strict: true })).toBe(
+          true,
+        );
+      });
+
+      it('returns true for "0" (empty data is canonical)', () => {
+        expect(CrockfordBase32.verify('0', { strict: true })).toBe(true);
+      });
+
+      it('still returns false for other failures', () => {
+        expect(CrockfordBase32.verify('ZW0', { strict: true })).toBe(false);
+        expect(CrockfordBase32.verify('', { strict: true })).toBe(false);
+        expect(CrockfordBase32.verify('UAX', { strict: true })).toBe(false);
+      });
     });
   });
 

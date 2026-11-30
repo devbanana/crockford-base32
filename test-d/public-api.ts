@@ -3,6 +3,7 @@ import {
   CrockfordBase32,
   InvalidChecksumCharacterError,
   InvalidChecksumError,
+  NonCanonicalInputError,
 } from '..';
 
 type Assert<T extends true> = T;
@@ -186,12 +187,89 @@ CrockfordBase32.decode('7Z', {
   asNumber: true,
 });
 
+// Strict mode is a decode-only option for the crockford variant.
+const decodedStrict = CrockfordBase32.decode('ZW', { strict: true });
+const decodedNotStrict = CrockfordBase32.decode('ZW', { strict: false });
+const decodedStrictBoolean = CrockfordBase32.decode('ZW', {
+  strict: someBoolean,
+});
+const decodedStrictAsNumber = CrockfordBase32.decode('ZW', {
+  strict: true,
+  asNumber: true,
+});
+const decodedStrictChecksum = CrockfordBase32.decode('ZW~', {
+  strict: true,
+  checksum: true,
+});
+const decodedStrictCrockfordChecksumAsNumber = CrockfordBase32.decode('ZW~', {
+  variant: 'crockford',
+  strict: true,
+  checksum: true,
+  asNumber: true,
+});
+
+type DecodeStrictReturnsBuffer = Assert<IsExact<typeof decodedStrict, Buffer>>;
+type DecodeNotStrictReturnsBuffer = Assert<
+  IsExact<typeof decodedNotStrict, Buffer>
+>;
+type DecodeStrictBooleanReturnsBuffer = Assert<
+  IsExact<typeof decodedStrictBoolean, Buffer>
+>;
+type DecodeStrictAsNumberReturnsBigint = Assert<
+  IsExact<typeof decodedStrictAsNumber, bigint>
+>;
+type DecodeStrictChecksumReturnsBuffer = Assert<
+  IsExact<typeof decodedStrictChecksum, Buffer>
+>;
+type DecodeStrictCrockfordChecksumAsNumberReturnsBigint = Assert<
+  IsExact<typeof decodedStrictCrockfordChecksumAsNumber, bigint>
+>;
+
+// @ts-expect-error strict mode is only valid for the crockford variant.
+CrockfordBase32.decode('7Z', { variant: 'ulid', strict: true });
+// @ts-expect-error strict mode is only valid for the crockford variant.
+CrockfordBase32.decode('7Z', { variant: 'ulid', strict: false });
+// @ts-expect-error strict mode is only valid for the crockford variant.
+CrockfordBase32.decode('7Z', {
+  variant: 'ulid',
+  strict: true,
+  asNumber: true,
+});
+
+// @ts-expect-error strict is a decode option, not an encode option.
+CrockfordBase32.encode(payload, { strict: true });
+
 const verified = CrockfordBase32.verify('ZW~');
 type VerifyReturnsBoolean = Assert<IsExact<typeof verified, boolean>>;
+
+const verifiedStrict = CrockfordBase32.verify('ZW~', { strict: true });
+const verifiedNotStrict = CrockfordBase32.verify('ZW~', { strict: false });
+const verifiedEmptyOptions = CrockfordBase32.verify('ZW~', {});
+type VerifyStrictReturnsBoolean = Assert<
+  IsExact<typeof verifiedStrict, boolean>
+>;
+type VerifyNotStrictReturnsBoolean = Assert<
+  IsExact<typeof verifiedNotStrict, boolean>
+>;
+type VerifyEmptyOptionsReturnsBoolean = Assert<
+  IsExact<typeof verifiedEmptyOptions, boolean>
+>;
+
+// verify() always checks the checksum on the crockford variant; strict is
+// its only option.
+// @ts-expect-error verify does not take a variant.
+CrockfordBase32.verify('ZW~', { variant: 'ulid' });
+// @ts-expect-error verify does not take a checksum option.
+CrockfordBase32.verify('ZW~', { checksum: false });
+// @ts-expect-error verify does not take asNumber.
+CrockfordBase32.verify('ZW~', { asNumber: true });
 
 type ChecksumCharacterErrorIsError = Assert<
   InvalidChecksumCharacterError extends Error ? true : false
 >;
 type ChecksumErrorIsError = Assert<
   InvalidChecksumError extends Error ? true : false
+>;
+type NonCanonicalInputErrorIsError = Assert<
+  NonCanonicalInputError extends Error ? true : false
 >;

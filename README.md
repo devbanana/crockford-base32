@@ -180,3 +180,57 @@ CrockfordBase32.verify(''); // false (empty input)
 Checksums apply only to the default `crockford` variant. Passing
 `{ variant: 'ulid', checksum: true }` is rejected at both the type level
 and runtime — ULID's canonical form has no check symbol concept.
+
+## Strict decoding
+
+By default, `decode()` is lenient: it accepts strings that the encoder could
+never have produced. When the leftover padding bits are non-zero, or a whole
+character is left over, they are kept as an extra trailing byte instead of
+being rejected. As a result, different strings can decode to the same bytes:
+
+```javascript
+CrockfordBase32.decode('ZZ').toString('hex'); // ffc0
+CrockfordBase32.decode('ZZ00').toString('hex'); // ffc0 (what encode() produces)
+
+CrockfordBase32.decode('000000').toString('hex'); // 00000000
+CrockfordBase32.decode('0000000').toString('hex'); // 00000000 (what encode() produces)
+```
+
+If you use decoded values as identifiers or keys, that means two strings that
+look different can collide. Pass `{ strict: true }` to accept only canonical
+input, meaning exactly what `encode()` would produce for the decoded bytes.
+Non-canonical input throws `NonCanonicalInputError`:
+
+```javascript
+const { CrockfordBase32, NonCanonicalInputError } = require('crockford-base32');
+
+CrockfordBase32.decode('ZZ00', { strict: true }).toString('hex'); // ffc0
+
+try {
+  CrockfordBase32.decode('ZZ', { strict: true });
+} catch (err) {
+  err instanceof NonCanonicalInputError; // true — the padding bits are not zero
+}
+
+try {
+  CrockfordBase32.decode('000000', { strict: true });
+} catch (err) {
+  err instanceof NonCanonicalInputError; // true — no byte length encodes to 6 characters
+}
+```
+
+Strict mode only checks the encoded bits. Lowercase letters, hyphens, and
+`I`/`L`/`O` are still normalized as usual. It works with `asNumber` and
+`checksum`, and `verify()` accepts it too:
+
+```javascript
+CrockfordBase32.verify('ZZK'); // true ('ZZ' plus the check symbol for ff c0)
+CrockfordBase32.verify('ZZK', { strict: true }); // false
+```
+
+Strict mode applies only to the default `crockford` variant. Passing
+`{ variant: 'ulid', strict: ... }` is rejected at both the type level and
+runtime.
+
+Lenient decoding remains the default so that existing code keeps working.
+Strict decoding may become the default in a future major version.

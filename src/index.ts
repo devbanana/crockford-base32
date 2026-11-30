@@ -8,13 +8,32 @@ type VariantWithChecksum =
   | { variant: 'ulid'; checksum?: never };
 
 type EncodeOptions = VariantWithChecksum;
-type DecodeAsNumberOptions = { asNumber: true } & VariantWithChecksum;
-type DecodeAsBufferOptions = { asNumber?: false } & VariantWithChecksum;
+type VariantWithChecksumAndStrict =
+  | { variant?: 'crockford'; checksum?: boolean; strict?: boolean }
+  | { variant: 'ulid'; checksum?: never; strict?: never };
+
+type DecodeAsNumberOptions = {
+  asNumber: true;
+} & VariantWithChecksumAndStrict;
+type DecodeAsBufferOptions = {
+  asNumber?: false;
+} & VariantWithChecksumAndStrict;
+type VerifyOptions = { strict?: boolean };
 
 export class InvalidChecksumCharacterError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'InvalidChecksumCharacterError';
+    if (Error.captureStackTrace) {
+      Error.captureStackTrace(this, this.constructor);
+    }
+  }
+}
+
+export class NonCanonicalInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NonCanonicalInputError';
     if (Error.captureStackTrace) {
       Error.captureStackTrace(this, this.constructor);
     }
@@ -122,6 +141,9 @@ export class CrockfordBase32 {
       if (checksum) {
         throw new Error('Checksums are not supported with the ulid variant');
       }
+      if (options?.strict !== undefined) {
+        throw new Error('Strict mode is not supported with the ulid variant');
+      }
       return this.decodeUlid(input, options);
     }
 
@@ -167,6 +189,16 @@ export class CrockfordBase32 {
       }
     }
 
+    // The encoder never leaves a whole character unpaired and always zeroes
+    // its padding bits, so anything else could not have come from it.
+    if (options?.strict === true && (bitsRead >= 5 || buffer !== 0)) {
+      throw new NonCanonicalInputError(
+        bitsRead >= 5
+          ? 'Non-canonical input: invalid data length'
+          : 'Non-canonical input: padding bits are not zero',
+      );
+    }
+
     // Flush a trailing partial byte when it carries data: either bits are
     // non-zero, or a whole character (>= 5 bits) went unpaired and so cannot
     // be canonical zero padding.
@@ -195,11 +227,13 @@ export class CrockfordBase32 {
    * trailing check symbol. Returns false for any malformed input (invalid
    * characters, mismatched checksum, empty string), never throws.
    *
+   * With `{ strict: true }`, non-canonical input is rejected too.
+   *
    * Use {@link decode} with `{ checksum: true }` if you need typed errors.
    */
-  static verify(input: string): boolean {
+  static verify(input: string, options?: VerifyOptions): boolean {
     try {
-      this.decode(input, { checksum: true });
+      this.decode(input, { checksum: true, strict: options?.strict });
       return true;
     } catch {
       return false;

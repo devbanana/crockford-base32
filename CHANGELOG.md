@@ -18,8 +18,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Defaults to
   `false`; passing `{ variant: 'ulid', checksum: true }` is rejected at
   both the type level and runtime since ULID has no checksum concept.
-- `verify(input: string)` static method for non-throwing checksum
-  validation — returns `true`/`false` instead of throwing.
+- `strict` option on `decode()` that accepts only canonical input, meaning
+  exactly what `encode()` would produce for the decoded bytes. Input with
+  non-zero padding bits (e.g. `ZZ`) or an impossible length (e.g. `000000`)
+  throws the new exported `NonCanonicalInputError` instead of decoding to an
+  extra trailing byte. Defaults to `false`, so existing lenient behaviour is
+  unchanged. Passing `strict` with `{ variant: 'ulid' }` is rejected at both
+  the type level and runtime.
+- `verify(input: string, options?: { strict?: boolean })` static method for
+  non-throwing checksum validation — returns `true`/`false` instead of
+  throwing. With `{ strict: true }`, it also returns `false` for
+  non-canonical input.
 - Exported `InvalidChecksumCharacterError` and `InvalidChecksumError`
   classes for `instanceof` discrimination of `decode()` checksum failures.
 - `encode()` now accepts a `Uint8Array` in addition to `Buffer`, `number`,
