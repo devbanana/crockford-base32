@@ -588,6 +588,23 @@ describe('Base32Encoder', () => {
       );
     });
 
+    it.each`
+      input         | reported    | description
+      ${'ZW😀'}     | ${'😀'}     | ${'an astral character, reported whole'}
+      ${'ZW\uD83D'} | ${'\uD83D'} | ${'a lone high surrogate, reported as-is'}
+      ${'ZW\uDE00'} | ${'\uDE00'} | ${'a lone low surrogate, without the preceding character'}
+      ${'😀\uDE00'} | ${'\uDE00'} | ${'a lone low surrogate after an astral character'}
+    `(
+      'in the check symbol position, reports $description',
+      ({ input, reported }: { input: string; reported: string }) => {
+        expect(() => CrockfordBase32.decode(input, { checksum: true })).toThrow(
+          new InvalidChecksumCharacterError(
+            `Invalid checksum character: ${reported}`,
+          ),
+        );
+      },
+    );
+
     it('auto-corrects I to 1 in the check symbol position', () => {
       // Buffer.from([1]) encodes to '04' with checksum '1'; typing 'I' for
       // '1' at the end should still validate after I->1 normalization.

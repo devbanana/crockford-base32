@@ -58,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   case-folding would turn into valid symbols (e.g. `ß` → `SS`, `ı` → `I`,
   `ſ` → `S`). Previously `decode('ß')` returned `<Buffer ce 40>` instead
   of throwing.
+- With `checksum: true`, an emoji or other astral character in the check
+  symbol position is now reported whole in the
+  `InvalidChecksumCharacterError` message. Previously the message showed
+  only its trailing half (a lone surrogate).
 
 ## [2.1.0] - 2026-04-25
 

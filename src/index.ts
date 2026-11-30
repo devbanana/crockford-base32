@@ -180,7 +180,9 @@ export class CrockfordBase32 {
         );
       }
 
-      const last = input.charAt(input.length - 1);
+      // Take the last code point, not the last UTF-16 unit, so astral
+      // characters are reported whole.
+      const last = Array.from(input).pop() as string;
       if ((characters + checksumCharacters).indexOf(last) === -1) {
         throw new InvalidChecksumCharacterError(
           `Invalid checksum character: ${last}`,
@@ -188,7 +190,7 @@ export class CrockfordBase32 {
       }
 
       providedCheck = last;
-      input = input.slice(0, -1);
+      input = input.slice(0, -last.length);
     }
 
     let position = 0;
