@@ -1,5 +1,7 @@
 import {
   CrockfordBase32,
+  CrockfordBase32Error,
+  InvalidCharacterError,
   InvalidChecksumCharacterError,
   InvalidChecksumError,
   NonCanonicalInputError,
@@ -1181,6 +1183,140 @@ describe('Base32Encoder', () => {
       const encoded = CrockfordBase32.encode(original, { variant: 'ulid' });
       const decoded = CrockfordBase32.decode(encoded, { variant: 'ulid' });
       expect(decoded.toString('hex')).toBe('ffffffffffffffffffffffffffffffff');
+    });
+  });
+
+  describe('error types', () => {
+    function thrownBy(fn: () => unknown): unknown {
+      try {
+        fn();
+      } catch (error) {
+        return error;
+      }
+      throw new Error('Expected function to throw');
+    }
+
+    describe('InvalidCharacterError', () => {
+      it.each`
+        input       | options                                | character | index | description
+        ${'T&ZQ'}   | ${undefined}                           | ${'&'}    | ${1}  | ${'default decode'}
+        ${'T&ZQ'}   | ${{ asNumber: true }}                  | ${'&'}    | ${1}  | ${'decode as number'}
+        ${'Z&W~'}   | ${{ checksum: true }}                  | ${'&'}    | ${1}  | ${'body of a checksummed string'}
+        ${'T&ZQ'}   | ${{ strict: true }}                    | ${'&'}    | ${1}  | ${'strict decode'}
+        ${'Z$Z'}    | ${{ variant: 'ulid' }}                 | ${'$'}    | ${1}  | ${'ulid variant'}
+        ${'Z$Z'}    | ${{ variant: 'ulid', asNumber: true }} | ${'$'}    | ${1}  | ${'ulid variant as number'}
+        ${'&'}      | ${undefined}                           | ${'&'}    | ${0}  | ${'first character'}
+        ${'ABC&'}   | ${undefined}                           | ${'&'}    | ${3}  | ${'last character'}
+        ${'AB&C$'}  | ${undefined}                           | ${'&'}    | ${2}  | ${'first of several invalid characters'}
+        ${'AB-C&'}  | ${undefined}                           | ${'&'}    | ${4}  | ${'after a hyphen (index into original input)'}
+        ${'A--B-&'} | ${{ variant: 'ulid' }}                 | ${'&'}    | ${5}  | ${'after hyphens in the ulid variant'}
+        ${'ilo&'}   | ${undefined}                           | ${'&'}    | ${3}  | ${'after lowercase and translated letters'}
+        ${'zu'}     | ${undefined}                           | ${'u'}    | ${1}  | ${'lowercase invalid letter (reported as typed)'}
+        ${'zu'}     | ${{ variant: 'ulid' }}                 | ${'u'}    | ${1}  | ${'lowercase invalid letter in the ulid variant'}
+        ${'Aß0'}    | ${undefined}                           | ${'ß'}    | ${1}  | ${'non-ASCII character that case-folds into the alphabet'}
+        ${'0ı'}     | ${{ variant: 'ulid' }}                 | ${'ı'}    | ${1}  | ${'non-ASCII character in the ulid variant'}
+        ${'A😀0'}   | ${undefined}                           | ${'😀'}   | ${1}  | ${'astral character (reported whole)'}
+        ${'😀'}     | ${{ variant: 'ulid' }}                 | ${'😀'}   | ${0}  | ${'astral character in the ulid variant'}
+        ${'A😀&'}   | ${undefined}                           | ${'😀'}   | ${1}  | ${'astral character before another invalid character'}
+      `(
+        'is thrown with character and index for $description',
+        ({
+          input,
+          options,
+          character,
+          index,
+        }: {
+          input: string;
+          options: Parameters<typeof CrockfordBase32.decode>[1];
+          character: string;
+          index: number;
+        }) => {
+          const error = thrownBy(() =>
+            CrockfordBase32.decode(input, options),
+          ) as InvalidCharacterError;
+
+          expect(error).toBeInstanceOf(InvalidCharacterError);
+          expect(error).toBeInstanceOf(CrockfordBase32Error);
+          expect(error).toBeInstanceOf(Error);
+          expect(error.character).toBe(character);
+          expect(error.index).toBe(index);
+          expect(error.message).toBe(
+            `Invalid base 32 character found in string: ${character}`,
+          );
+        },
+      );
+
+      it('reports an index that locates the character in the original input', () => {
+        const input = 'ab-c😀-d&';
+        const error = thrownBy(() =>
+          CrockfordBase32.decode(input),
+        ) as InvalidCharacterError;
+
+        expect(input.slice(error.index).startsWith(error.character)).toBe(true);
+      });
+
+      it('has a descriptive name', () => {
+        const error = thrownBy(() => CrockfordBase32.decode('T&ZQ'));
+        expect((error as Error).name).toBe('InvalidCharacterError');
+      });
+
+      it('has a stack trace', () => {
+        const error = thrownBy(() => CrockfordBase32.decode('T&ZQ'));
+        expect(typeof (error as Error).stack).toBe('string');
+      });
+
+      it('is not thrown for an invalid checksum character', () => {
+        const error = thrownBy(() =>
+          CrockfordBase32.decode('ZW!', { checksum: true }),
+        );
+        expect(error).toBeInstanceOf(InvalidChecksumCharacterError);
+        expect(error).not.toBeInstanceOf(InvalidCharacterError);
+      });
+
+      it('does not make verify throw', () => {
+        expect(CrockfordBase32.verify('T&ZQ')).toBe(false);
+      });
+    });
+
+    describe('CrockfordBase32Error', () => {
+      it.each`
+        description                     | run                                                        | errorClass
+        ${'invalid character'}          | ${() => CrockfordBase32.decode('T&ZQ')}                    | ${InvalidCharacterError}
+        ${'invalid checksum character'} | ${() => CrockfordBase32.decode('ZW!', { checksum: true })} | ${InvalidChecksumCharacterError}
+        ${'empty checksummed input'}    | ${() => CrockfordBase32.decode('', { checksum: true })}    | ${InvalidChecksumCharacterError}
+        ${'checksum mismatch'}          | ${() => CrockfordBase32.decode('ZW0', { checksum: true })} | ${InvalidChecksumError}
+        ${'non-canonical input'}        | ${() => CrockfordBase32.decode('ZZ', { strict: true })}    | ${NonCanonicalInputError}
+      `(
+        'is the base class of the $description error',
+        ({
+          run,
+          errorClass,
+        }: {
+          run: () => unknown;
+          errorClass: new (...args: never[]) => Error;
+        }) => {
+          const error = thrownBy(run);
+          expect(error).toBeInstanceOf(errorClass);
+          expect(error).toBeInstanceOf(CrockfordBase32Error);
+          expect(error).toBeInstanceOf(Error);
+        },
+      );
+
+      it.each`
+        description                         | run
+        ${'checksum with the ulid variant'} | ${() => CrockfordBase32.decode('ZZ', { variant: 'ulid', checksum: true } as never)}
+        ${'strict with the ulid variant'}   | ${() => CrockfordBase32.decode('ZZ', { variant: 'ulid', strict: true } as never)}
+        ${'encoding a negative number'}     | ${() => CrockfordBase32.encode(-1)}
+        ${'encoding a negative bigint'}     | ${() => CrockfordBase32.encode(-1n)}
+        ${'encoding an unsafe integer'}     | ${() => CrockfordBase32.encode(2 ** 53)}
+      `(
+        'is not used for API misuse: $description',
+        ({ run }: { run: () => unknown }) => {
+          const error = thrownBy(run);
+          expect(error).toBeInstanceOf(Error);
+          expect(error).not.toBeInstanceOf(CrockfordBase32Error);
+        },
+      );
     });
   });
 });

@@ -34,6 +34,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `encode()` now accepts a `Uint8Array` in addition to `Buffer`, `number`,
   or `bigint`. The input is copied, so the caller's bytes are never
   modified. `decode()` still returns a `Buffer`.
+- Exported `InvalidCharacterError`, thrown by `decode()` for a character
+  outside the alphabet. It exposes the offending `character` and its
+  `index` (a UTF-16 offset into the original input, so hyphens are
+  counted). The message is unchanged.
+- Exported `CrockfordBase32Error`, the base class of every error thrown for
+  malformed input (`InvalidCharacterError`, `InvalidChecksumCharacterError`,
+  `InvalidChecksumError`, `NonCanonicalInputError`). Errors for API misuse,
+  such as a negative number passed to `encode()`, remain plain `Error`s.
+
+### Changed
+
+- An invalid lowercase letter is now reported as typed: `decode('zu')`
+  throws `Invalid base 32 character found in string: u` (previously `U`).
 
 ### Fixed
 
@@ -103,7 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ability to encode a number to base 32
 - Ability to decode a base 32 string to a buffer
 
-[Unreleased]: https://github.com/devbanana/crockford-base32/compare/2.1.0...HEAD
+[unreleased]: https://github.com/devbanana/crockford-base32/compare/2.1.0...HEAD
 [2.1.0]: https://github.com/devbanana/crockford-base32/compare/2.0.0...2.1.0
 [2.0.0]: https://github.com/devbanana/crockford-base32/compare/1.1.0...2.0.0
 [1.1.0]: https://github.com/devbanana/crockford-base32/compare/1.0.1...1.1.0

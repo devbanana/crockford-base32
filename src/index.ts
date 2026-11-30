@@ -20,33 +20,46 @@ type DecodeAsBufferOptions = {
 } & VariantWithChecksumAndStrict;
 type VerifyOptions = { strict?: boolean };
 
-export class InvalidChecksumCharacterError extends Error {
+/** Base class of every error thrown for malformed decode input. */
+export class CrockfordBase32Error extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CrockfordBase32Error';
+    if (Error.captureStackTrace) {
+      Error.captureStackTrace(this, this.constructor);
+    }
+  }
+}
+
+export class InvalidCharacterError extends CrockfordBase32Error {
+  /**
+   * @param character The offending character, reported whole.
+   * @param index Its UTF-16 offset in the original input string.
+   */
+  constructor(readonly character: string, readonly index: number) {
+    super(`Invalid base 32 character found in string: ${character}`);
+    this.name = 'InvalidCharacterError';
+  }
+}
+
+export class InvalidChecksumCharacterError extends CrockfordBase32Error {
   constructor(message: string) {
     super(message);
     this.name = 'InvalidChecksumCharacterError';
-    if (Error.captureStackTrace) {
-      Error.captureStackTrace(this, this.constructor);
-    }
   }
 }
 
-export class NonCanonicalInputError extends Error {
+export class NonCanonicalInputError extends CrockfordBase32Error {
   constructor(message: string) {
     super(message);
     this.name = 'NonCanonicalInputError';
-    if (Error.captureStackTrace) {
-      Error.captureStackTrace(this, this.constructor);
-    }
   }
 }
 
-export class InvalidChecksumError extends Error {
+export class InvalidChecksumError extends CrockfordBase32Error {
   constructor(message: string) {
     super(message);
     this.name = 'InvalidChecksumError';
-    if (Error.captureStackTrace) {
-      Error.captureStackTrace(this, this.constructor);
-    }
   }
 }
 
@@ -128,11 +141,23 @@ export class CrockfordBase32 {
     // 1. Translate ASCII letters to uppercase
     // 2. Translate I, L, and O to valid base 32 characters
     // 3. Remove all hyphens
-    input = input
-      .replace(/[a-z]/g, character => character.toUpperCase())
-      .replace(/O/g, '0')
-      .replace(/[IL]/g, '1')
-      .replace(/-+/g, '');
+    // Track where each remaining character came from so errors can point
+    // into the original input.
+    const original = input;
+    const offsets: number[] = [];
+    let normalized = '';
+    let offset = 0;
+    for (const character of original) {
+      if (character !== '-') {
+        normalized += character
+          .replace(/[a-z]/, letter => letter.toUpperCase())
+          .replace('O', '0')
+          .replace(/[IL]/, '1');
+        offsets.push(offset);
+      }
+      offset += character.length;
+    }
+    input = normalized;
 
     const variant = options?.variant ?? 'crockford';
     const checksum = options?.checksum ?? false;
@@ -144,7 +169,7 @@ export class CrockfordBase32 {
       if (options?.strict !== undefined) {
         throw new Error('Strict mode is not supported with the ulid variant');
       }
-      return this.decodeUlid(input, options);
+      return this.decodeUlid(input, original, offsets, options);
     }
 
     let providedCheck: string | null = null;
@@ -166,6 +191,8 @@ export class CrockfordBase32 {
       input = input.slice(0, -1);
     }
 
+    let position = 0;
+
     const output: number[] = [];
     let bitsRead = 0;
     let buffer = 0;
@@ -173,10 +200,9 @@ export class CrockfordBase32 {
     for (const character of input) {
       const byte = characters.indexOf(character);
       if (byte === -1) {
-        throw new Error(
-          `Invalid base 32 character found in string: ${character}`,
-        );
+        throw this.invalidCharacter(original, offsets[position]);
       }
+      position++;
 
       bitsRead += 5;
 
@@ -271,6 +297,8 @@ export class CrockfordBase32 {
 
   private static decodeUlid(
     input: string,
+    original: string,
+    offsets: number[],
     options?: DecodeAsNumberOptions | DecodeAsBufferOptions,
   ): bigint | Buffer {
     // Empty encoded data represents no bytes; asNumber has no empty numeric
@@ -282,14 +310,14 @@ export class CrockfordBase32 {
     // ULID variant uses modulo-based decoding (reverse of encoding)
     // Treat the base32 string as a number in base 32
     let value = 0n;
+    let position = 0;
 
     for (const character of input) {
       const digit = characters.indexOf(character);
       if (digit === -1) {
-        throw new Error(
-          `Invalid base 32 character found in string: ${character}`,
-        );
+        throw this.invalidCharacter(original, offsets[position]);
       }
+      position++;
       value = value * 32n + BigInt(digit);
     }
 
@@ -325,6 +353,16 @@ export class CrockfordBase32 {
     }
 
     return this.asBuffer(output);
+  }
+
+  private static invalidCharacter(
+    original: string,
+    index: number,
+  ): InvalidCharacterError {
+    const character = String.fromCodePoint(
+      original.codePointAt(index) as number,
+    );
+    return new InvalidCharacterError(character, index);
   }
 
   private static createBuffer(input: number | bigint): Buffer {

@@ -1,6 +1,8 @@
 import { Buffer } from 'buffer';
 import {
   CrockfordBase32,
+  CrockfordBase32Error,
+  InvalidCharacterError,
   InvalidChecksumCharacterError,
   InvalidChecksumError,
   NonCanonicalInputError,
@@ -273,3 +275,31 @@ type ChecksumErrorIsError = Assert<
 type NonCanonicalInputErrorIsError = Assert<
   NonCanonicalInputError extends Error ? true : false
 >;
+
+type BaseErrorIsError = Assert<
+  CrockfordBase32Error extends Error ? true : false
+>;
+type InvalidCharacterErrorIsBaseError = Assert<
+  InvalidCharacterError extends CrockfordBase32Error ? true : false
+>;
+type ChecksumCharacterErrorIsBaseError = Assert<
+  InvalidChecksumCharacterError extends CrockfordBase32Error ? true : false
+>;
+type ChecksumErrorIsBaseError = Assert<
+  InvalidChecksumError extends CrockfordBase32Error ? true : false
+>;
+type NonCanonicalInputErrorIsBaseError = Assert<
+  NonCanonicalInputError extends CrockfordBase32Error ? true : false
+>;
+type InvalidCharacterErrorCharacterIsString = Assert<
+  IsExact<InvalidCharacterError['character'], string>
+>;
+type InvalidCharacterErrorIndexIsNumber = Assert<
+  IsExact<InvalidCharacterError['index'], number>
+>;
+
+declare const invalidCharacterError: InvalidCharacterError;
+// @ts-expect-error character is readonly.
+invalidCharacterError.character = 'x';
+// @ts-expect-error index is readonly.
+invalidCharacterError.index = 0;

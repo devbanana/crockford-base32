@@ -234,3 +234,43 @@ runtime.
 
 Lenient decoding remains the default so that existing code keeps working.
 Strict decoding may become the default in a future major version.
+
+## Errors
+
+Every error `decode()` throws for malformed input extends the exported
+`CrockfordBase32Error`, so one `instanceof` check catches them all:
+
+| Class                           | Thrown when                                                        |
+| ------------------------------- | ------------------------------------------------------------------ |
+| `InvalidCharacterError`         | A character is not in the alphabet                                 |
+| `InvalidChecksumCharacterError` | The check symbol is not a valid check character, or input is empty |
+| `InvalidChecksumError`          | The check symbol does not match the value                          |
+| `NonCanonicalInputError`        | Strict mode rejects non-canonical input                            |
+
+`InvalidCharacterError` also reports which character was rejected and where it
+appears in the original input, counting hyphens:
+
+```javascript
+const {
+  CrockfordBase32,
+  CrockfordBase32Error,
+  InvalidCharacterError,
+} = require('crockford-base32');
+
+try {
+  CrockfordBase32.decode('EDQPTS-90EDU7');
+} catch (err) {
+  err instanceof CrockfordBase32Error; // true
+  err instanceof InvalidCharacterError; // true
+  err.character; // 'U'
+  err.index; // 11
+}
+```
+
+`index` is a UTF-16 offset, so `input.slice(err.index)` starts with
+`err.character`. A character is reported as typed, so `decode('zu')` reports
+`'u'`.
+
+Mistakes in how the API is called, such as passing a negative number to
+`encode()` or combining `checksum` with the `ulid` variant, throw a plain
+`Error` instead.
