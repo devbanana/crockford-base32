@@ -113,6 +113,11 @@ CrockfordBase32.decode('ZW~', { checksum: true }).toString('hex'); // ff
 CrockfordBase32.decode('ZW~', { checksum: true, asNumber: true }); // 255n
 ```
 
+When decoding checksummed input to catch transcription errors, pass
+`strict: true` as well. Without it, a few single-character typos get past the
+check symbol; see
+[Catching every single-character typo](#catching-every-single-character-typo).
+
 ### What the check symbol covers
 
 When the input's bit length isn't a multiple of 5, the encoder pads zero bits
@@ -132,6 +137,31 @@ expired and has no formal IETF standing, but it is the most authoritative
 statement of the convention available.
 
 [crockford-davis-draft]: https://datatracker.ietf.org/doc/html/draft-crockford-davis-base32-for-humans-01
+
+### Catching every single-character typo
+
+Because 37 is prime, changing any one character of an encoded value changes
+`value mod 37`, so the check symbol no longer matches. That holds only while
+the typo leaves the byte length alone. By default, `decode()` keeps non-zero
+padding bits as an extra trailing byte (see
+[Strict decoding](#strict-decoding)), so a typo in the last data character can
+produce a different, longer value that matches the check symbol by chance:
+
+```javascript
+CrockfordBase32.encode(Buffer.from([0x01]), { checksum: true }); // 041
+
+// '4' mistyped as 'B' sets the padding bits, adding a byte. 0x02c0 is 704,
+// and 704 mod 37 = 1, the same as 0x01, so the check symbol still matches.
+CrockfordBase32.decode('0B1', { checksum: true }).toString('hex'); // 02c0
+```
+
+`strict: true` rejects non-zero padding bits, so the byte length can't change
+and every single-character substitution is caught:
+
+```javascript
+CrockfordBase32.decode('0B1', { checksum: true, strict: true }); // throws NonCanonicalInputError
+CrockfordBase32.isValid('0B1', { checksum: true, strict: true }); // false
+```
 
 ### Normalization
 
@@ -241,6 +271,9 @@ too:
 CrockfordBase32.isValid('ZZK', { checksum: true }); // true ('ZZ' plus the check symbol for ff c0)
 CrockfordBase32.isValid('ZZK', { checksum: true, strict: true }); // false
 ```
+
+With `checksum`, strict mode also closes the gap described in
+[Catching every single-character typo](#catching-every-single-character-typo).
 
 Strict mode applies only to the default `crockford` variant. Passing
 `{ variant: 'ulid', strict: ... }` is rejected at both the type level and
