@@ -18,7 +18,11 @@ type DecodeAsNumberOptions = {
 type DecodeAsBufferOptions = {
   asNumber?: false;
 } & VariantWithChecksumAndStrict;
-type VerifyOptions = { strict?: boolean };
+type CanonicalizeOptions = {
+  variant?: 'crockford';
+  checksum?: boolean;
+  strict?: boolean;
+};
 
 /** Base class of every error thrown for malformed decode input. */
 export class CrockfordBase32Error extends Error {
@@ -258,21 +262,48 @@ export class CrockfordBase32 {
   }
 
   /**
-   * Validates whether `input` is a Crockford Base32 string with a correct
-   * trailing check symbol. Returns false for any malformed input (invalid
-   * characters, mismatched checksum, empty string), never throws.
+   * Returns whether {@link decode} would succeed with the same options.
+   * Malformed input, including non-string input, yields false and never
+   * throws. API misuse (such as `checksum` with the ulid variant) still throws
+   * a plain Error.
    *
-   * With `{ strict: true }`, non-canonical input is rejected too.
-   *
-   * Use {@link decode} with `{ checksum: true }` if you need typed errors.
+   * Use {@link decode} if you need typed errors.
    */
-  static verify(input: string, options?: VerifyOptions): boolean {
-    try {
-      this.decode(input, { checksum: true, strict: options?.strict });
-      return true;
-    } catch {
+  static isValid(
+    input: string,
+    options?: VariantWithChecksumAndStrict,
+  ): boolean {
+    if (typeof input !== 'string') {
       return false;
     }
+
+    try {
+      this.decode(input, options);
+      return true;
+    } catch (error) {
+      if (error instanceof CrockfordBase32Error) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Returns the string {@link encode} would produce for the bytes `input`
+   * decodes to: upper-cased, aliases and hyphens resolved, padding bits
+   * zeroed. Throws the same errors as {@link decode} for malformed input.
+   */
+  static canonicalize(input: string, options?: CanonicalizeOptions): string {
+    // The type forbids this; guard for callers that bypass it.
+    if ((options?.variant as string | undefined) === 'ulid') {
+      throw new Error('Canonicalizing is not supported with the ulid variant');
+    }
+
+    // Pass only these options: a shared options object may also carry
+    // asNumber, which would decode to a bigint and drop leading zero bytes.
+    const checksum = options?.checksum;
+    const bytes = this.decode(input, { checksum, strict: options?.strict });
+    return this.encode(bytes, { checksum });
   }
 
   private static encodeUlid(input: Buffer): string {

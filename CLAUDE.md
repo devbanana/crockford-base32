@@ -48,12 +48,13 @@ The implementation lives in `src/index.ts`: a static class `CrockfordBase32` plu
 
 - `encode(input: Uint8Array | number | bigint, options?: { variant?, checksum? }): string` - Encodes to a Base32 string (Buffer is accepted as a Uint8Array subclass)
 - `decode(input: string, options?: { variant?, checksum?, strict?, asNumber? }): Buffer | bigint` - Decodes to a Buffer, or a bigint with `asNumber: true`
-- `verify(input: string, options?: { strict?: boolean }): boolean` - Non-throwing checksum validation; returns `false` for any malformed input
+- `isValid(input: string, options?: { variant?, checksum?, strict? }): boolean` - Whether `decode()` would succeed with the same options. Returns `false` for `CrockfordBase32Error`s and non-string input; rethrows anything else (API misuse)
+- `canonicalize(input: string, options?: { checksum?, strict? }): string` - `encode(decode(input))`: the canonical string for the decoded bytes. Crockford-only; `ulid` is a type error and throws
 
 Options:
 - `variant`: `'crockford'` (default) or `'ulid'` (ULID-compatible modulo-style algorithm). `checksum` and `strict` are crockford-only: combining either with `ulid` is a type error and throws at runtime, even when set to `false`.
 - `checksum`: append (encode) or require and validate (decode) Crockford's check symbol, `value mod 37`, where `value` excludes the right-padding zero bits. Check symbols use the alphabet plus `*~$=U`.
-- `strict` (decode only): accept only canonical input, exactly what `encode()` would produce. Rejects non-zero padding bits and impossible lengths.
+- `strict` (decode only): accept only canonical input, exactly what `encode()` would produce aside from the usual case, hyphen, and `I`/`L`/`O` normalization. Rejects non-zero padding bits and impossible lengths.
 
 ### Algorithm Details
 

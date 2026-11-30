@@ -170,13 +170,20 @@ try {
 }
 ```
 
-For a yes/no check without try/catch, use `verify()`:
+`decode()` can't tell from the input whether a check symbol is present, so
+`{ checksum: true }` is what requires one: the last character is always read
+as the check symbol. Without it, a trailing alphabet character is decoded as
+data, and a trailing `*`, `~`, `$`, `=`, or `U` is an invalid character.
+
+For a yes/no check without try/catch, pass the same options to `isValid()`
+(see [Validating and canonicalizing](#validating-and-canonicalizing)):
 
 ```javascript
-CrockfordBase32.verify('ZW~'); // true
-CrockfordBase32.verify('ZW0'); // false (mismatched checksum)
-CrockfordBase32.verify('ZW!'); // false (invalid check character)
-CrockfordBase32.verify(''); // false (empty input)
+CrockfordBase32.isValid('ZW~', { checksum: true }); // true
+CrockfordBase32.isValid('ZW0', { checksum: true }); // false (mismatched checksum)
+CrockfordBase32.isValid('ZW!', { checksum: true }); // false (invalid check character)
+CrockfordBase32.isValid('', { checksum: true }); // false (empty input)
+CrockfordBase32.isValid('ZW~'); // false ('~' is not data without checksum: true)
 ```
 
 Checksums apply only to the default `crockford` variant. Passing
@@ -200,7 +207,8 @@ CrockfordBase32.decode('0000000').toString('hex'); // 00000000 (what encode() pr
 
 If you use decoded values as identifiers or keys, that means two strings that
 look different can collide. Pass `{ strict: true }` to accept only canonical
-input, meaning exactly what `encode()` would produce for the decoded bytes.
+input, meaning exactly what `encode()` would produce for the decoded bytes,
+aside from the usual case, hyphen, and `I`/`L`/`O` normalization.
 Non-canonical input throws `NonCanonicalInputError`:
 
 ```javascript
@@ -222,12 +230,16 @@ try {
 ```
 
 Strict mode only checks the encoded bits. Lowercase letters, hyphens, and
-`I`/`L`/`O` are still normalized as usual. It works with `asNumber` and
-`checksum`, and `verify()` accepts it too:
+`I`/`L`/`O` are still normalized as usual, so `zz-00` and `ZZ00` both pass. To
+use the strings themselves as keys, store the output of
+[`canonicalize()`](#validating-and-canonicalizing).
+
+Strict mode works with `asNumber` and `checksum`, and `isValid()` accepts it
+too:
 
 ```javascript
-CrockfordBase32.verify('ZZK'); // true ('ZZ' plus the check symbol for ff c0)
-CrockfordBase32.verify('ZZK', { strict: true }); // false
+CrockfordBase32.isValid('ZZK', { checksum: true }); // true ('ZZ' plus the check symbol for ff c0)
+CrockfordBase32.isValid('ZZK', { checksum: true, strict: true }); // false
 ```
 
 Strict mode applies only to the default `crockford` variant. Passing
@@ -237,9 +249,44 @@ runtime.
 Lenient decoding remains the default so that existing code keeps working.
 Strict decoding may become the default in a future major version.
 
+## Validating and canonicalizing
+
+`isValid()` returns whether `decode()` would succeed with the same options,
+without throwing:
+
+```javascript
+CrockfordBase32.isValid('MVJP-6D2Z'); // true
+CrockfordBase32.isValid('MVJP-6D2U'); // false (U is not in the alphabet)
+CrockfordBase32.isValid('ZZ', { strict: true }); // false
+CrockfordBase32.isValid(undefined); // false
+```
+
+It takes the same options as `decode()` except `asNumber`, and `checksum` is
+off by default, as in `decode()`. Malformed input, including non-string
+values, returns `false`, so it is safe to call on untrusted input. Mistakes in
+how the API is called, such as combining `checksum` with the `ulid` variant,
+still throw.
+
+`canonicalize()` returns the string `encode()` would produce for the bytes the
+input decodes to. Two strings canonicalize to the same value exactly when they
+decode to the same bytes, so use it before storing or comparing encoded
+strings as keys:
+
+```javascript
+CrockfordBase32.canonicalize('mvjp-6d2z'); // 'MVJP6D2Z'
+CrockfordBase32.canonicalize('ZZ'); // 'ZZ00' (lenient decode reads ff c0)
+CrockfordBase32.canonicalize('ehjq6x-0v', { checksum: true }); // 'EHJQ6X0V'
+CrockfordBase32.canonicalize('ZZ', { strict: true }); // throws NonCanonicalInputError
+```
+
+It takes `checksum` and `strict` and throws the same errors as `decode()`. It
+supports only the default `crockford` variant: `{ variant: 'ulid' }` is
+rejected at both the type level and runtime, because re-encoding through the
+`ulid` variant does not preserve the input's length.
+
 ## Errors
 
-Every error `decode()` throws for malformed input extends the exported
+Every error `decode()` or `canonicalize()` throws for malformed input extends the exported
 `CrockfordBase32Error`, so one `instanceof` check catches them all:
 
 | Class                           | Thrown when                                                        |

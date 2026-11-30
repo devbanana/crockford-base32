@@ -241,30 +241,85 @@ CrockfordBase32.decode('7Z', {
 // @ts-expect-error strict is a decode option, not an encode option.
 CrockfordBase32.encode(payload, { strict: true });
 
-const verified = CrockfordBase32.verify('ZW~');
-type VerifyReturnsBoolean = Assert<IsExact<typeof verified, boolean>>;
+// isValid() takes decode()'s options, minus asNumber, and returns a boolean.
+const validDefault = CrockfordBase32.isValid('ZW');
+const validEmptyOptions = CrockfordBase32.isValid('ZW', {});
+const validChecksum = CrockfordBase32.isValid('ZW~', { checksum: true });
+const validStrict = CrockfordBase32.isValid('ZW', { strict: true });
+const validChecksumStrict = CrockfordBase32.isValid('ZW~', {
+  checksum: someBoolean,
+  strict: someBoolean,
+});
+const validCrockford = CrockfordBase32.isValid('ZW~', {
+  variant: 'crockford',
+  checksum: true,
+  strict: true,
+});
+const validUlid = CrockfordBase32.isValid('7Z', { variant: 'ulid' });
 
-const verifiedStrict = CrockfordBase32.verify('ZW~', { strict: true });
-const verifiedNotStrict = CrockfordBase32.verify('ZW~', { strict: false });
-const verifiedEmptyOptions = CrockfordBase32.verify('ZW~', {});
-type VerifyStrictReturnsBoolean = Assert<
-  IsExact<typeof verifiedStrict, boolean>
+type IsValidDefaultReturnsBoolean = Assert<
+  IsExact<typeof validDefault, boolean>
 >;
-type VerifyNotStrictReturnsBoolean = Assert<
-  IsExact<typeof verifiedNotStrict, boolean>
+type IsValidEmptyOptionsReturnsBoolean = Assert<
+  IsExact<typeof validEmptyOptions, boolean>
 >;
-type VerifyEmptyOptionsReturnsBoolean = Assert<
-  IsExact<typeof verifiedEmptyOptions, boolean>
+type IsValidChecksumReturnsBoolean = Assert<
+  IsExact<typeof validChecksum, boolean>
+>;
+type IsValidStrictReturnsBoolean = Assert<IsExact<typeof validStrict, boolean>>;
+type IsValidChecksumStrictReturnsBoolean = Assert<
+  IsExact<typeof validChecksumStrict, boolean>
+>;
+type IsValidCrockfordReturnsBoolean = Assert<
+  IsExact<typeof validCrockford, boolean>
+>;
+type IsValidUlidReturnsBoolean = Assert<IsExact<typeof validUlid, boolean>>;
+
+// @ts-expect-error checksums are only valid for the crockford variant.
+CrockfordBase32.isValid('7Z', { variant: 'ulid', checksum: true });
+// @ts-expect-error checksums are only valid for the crockford variant.
+CrockfordBase32.isValid('7Z', { variant: 'ulid', checksum: false });
+// @ts-expect-error strict mode is only valid for the crockford variant.
+CrockfordBase32.isValid('7Z', { variant: 'ulid', strict: true });
+// @ts-expect-error strict mode is only valid for the crockford variant.
+CrockfordBase32.isValid('7Z', { variant: 'ulid', strict: false });
+// @ts-expect-error isValid does not take asNumber.
+CrockfordBase32.isValid('ZW', { asNumber: true });
+
+// canonicalize() is crockford-only, takes checksum and strict, and returns a
+// string.
+const canonicalDefault = CrockfordBase32.canonicalize('zw');
+const canonicalEmptyOptions = CrockfordBase32.canonicalize('zw', {});
+const canonicalChecksum = CrockfordBase32.canonicalize('zw~', {
+  checksum: true,
+});
+const canonicalStrict = CrockfordBase32.canonicalize('zw', { strict: true });
+const canonicalCrockford = CrockfordBase32.canonicalize('zw~', {
+  variant: 'crockford',
+  checksum: someBoolean,
+  strict: someBoolean,
+});
+
+type CanonicalizeDefaultReturnsString = Assert<
+  IsExact<typeof canonicalDefault, string>
+>;
+type CanonicalizeEmptyOptionsReturnsString = Assert<
+  IsExact<typeof canonicalEmptyOptions, string>
+>;
+type CanonicalizeChecksumReturnsString = Assert<
+  IsExact<typeof canonicalChecksum, string>
+>;
+type CanonicalizeStrictReturnsString = Assert<
+  IsExact<typeof canonicalStrict, string>
+>;
+type CanonicalizeCrockfordReturnsString = Assert<
+  IsExact<typeof canonicalCrockford, string>
 >;
 
-// verify() always checks the checksum on the crockford variant; strict is
-// its only option.
-// @ts-expect-error verify does not take a variant.
-CrockfordBase32.verify('ZW~', { variant: 'ulid' });
-// @ts-expect-error verify does not take a checksum option.
-CrockfordBase32.verify('ZW~', { checksum: false });
-// @ts-expect-error verify does not take asNumber.
-CrockfordBase32.verify('ZW~', { asNumber: true });
+// @ts-expect-error canonicalize does not support the ulid variant.
+CrockfordBase32.canonicalize('7Z', { variant: 'ulid' });
+// @ts-expect-error canonicalize does not take asNumber.
+CrockfordBase32.canonicalize('ZW', { asNumber: true });
 
 type ChecksumCharacterErrorIsError = Assert<
   InvalidChecksumCharacterError extends Error ? true : false

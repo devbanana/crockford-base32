@@ -20,16 +20,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rejected at both the type level and runtime since ULID has no checksum
   concept.
 - `strict` option on `decode()` that accepts only canonical input, meaning
-  exactly what `encode()` would produce for the decoded bytes. Input with
+  exactly what `encode()` would produce for the decoded bytes, aside from the
+  usual case, hyphen, and `I`/`L`/`O` normalization. Input with
   non-zero padding bits (e.g. `ZZ`) or an impossible length (e.g. `000000`)
   throws the new exported `NonCanonicalInputError` instead of decoding to an
   extra trailing byte. Defaults to `false`, so existing lenient behaviour is
   unchanged. Passing `strict` with `{ variant: 'ulid' }` is rejected at both
   the type level and runtime.
-- `verify(input: string, options?: { strict?: boolean })` static method for
-  non-throwing checksum validation — returns `true`/`false` instead of
-  throwing. With `{ strict: true }`, it also returns `false` for
-  non-canonical input.
+- `isValid(input, options?)` static method that returns whether `decode()`
+  would succeed with the same options (`variant`, `checksum`, `strict`),
+  without throwing. Malformed input, including non-string values, returns
+  `false`; API misuse such as `checksum` with `{ variant: 'ulid' }` still
+  throws.
+- `canonicalize(input, options?)` static method that returns the string
+  `encode()` would produce for the bytes `input` decodes to. Two strings
+  canonicalize to the same value exactly when they decode to the same bytes.
+  Takes `checksum` and `strict`, and throws the same errors as `decode()`.
+  The `ulid` variant is rejected at both the type level and runtime.
 - Exported `InvalidChecksumCharacterError` and `InvalidChecksumError`
   classes for `instanceof` discrimination of `decode()` checksum failures.
   `InvalidChecksumCharacterError` exposes the rejected check `character`,
@@ -64,7 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Number.MAX_SAFE_INTEGER`, fractional, `NaN`, or `Infinity`) with a
   clear error instead of silently encoding a float-rounded value. Pass a
   `bigint` for values larger than `Number.MAX_SAFE_INTEGER`.
-- `decode()` and `verify()` now reject non-ASCII characters that Unicode
+- `decode()` now rejects non-ASCII characters that Unicode
   case-folding would turn into valid symbols (e.g. `ß` → `SS`, `ı` → `I`,
   `ſ` → `S`). Previously `decode('ß')` returned `<Buffer ce 40>` instead
   of throwing.
