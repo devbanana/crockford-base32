@@ -7,6 +7,7 @@ import {
   NonCanonicalInputError,
 } from './index';
 import { Buffer } from 'buffer';
+import * as vm from 'vm';
 
 describe('Base32Encoder', () => {
   describe('when encoding', () => {
@@ -422,6 +423,106 @@ describe('Base32Encoder', () => {
       const bytes = new Uint8Array([0x00, 0x12, 0x34, 0x56, 0x78, 0x9a]);
       const decoded = CrockfordBase32.decode(CrockfordBase32.encode(bytes));
       expect(Array.from(decoded)).toEqual(Array.from(bytes));
+    });
+  });
+
+  describe('when encoding a Uint8Array from another realm', () => {
+    const foreign = (source: string): Uint8Array =>
+      vm.runInNewContext(source) as Uint8Array;
+
+    it('is not an instance of this realm’s Uint8Array', () => {
+      // Guards the premise of the tests below.
+      expect(foreign('new Uint8Array([1, 2])')).not.toBeInstanceOf(Uint8Array);
+    });
+
+    it('encodes the same as a local Uint8Array', () => {
+      expect(CrockfordBase32.encode(foreign('new Uint8Array([1, 2])'))).toBe(
+        '0410',
+      );
+    });
+
+    it('can encode a single high byte', () => {
+      expect(CrockfordBase32.encode(foreign('new Uint8Array([255])'))).toBe(
+        'ZW',
+      );
+    });
+
+    it('can encode an empty array', () => {
+      expect(CrockfordBase32.encode(foreign('new Uint8Array([])'))).toBe('');
+    });
+
+    it('encodes only the bytes in view for a subarray', () => {
+      const view = foreign(
+        'new Uint8Array([0xff, 0x74, 0x65, 0x73, 0x74, 0xff]).subarray(1, 5)',
+      );
+      expect(CrockfordBase32.encode(view)).toBe('EHJQ6X0');
+    });
+
+    it('can encode with a checksum', () => {
+      expect(
+        CrockfordBase32.encode(
+          foreign('new Uint8Array([0x74, 0x65, 0x73, 0x74])'),
+          {
+            checksum: true,
+          },
+        ),
+      ).toBe('EHJQ6X0V');
+    });
+
+    it('can encode with the ulid variant', () => {
+      expect(
+        CrockfordBase32.encode(foreign('new Uint8Array([0xff])'), {
+          variant: 'ulid',
+        }),
+      ).toBe('7Z');
+    });
+  });
+
+  describe('when encoding a Uint8Array subclass with a custom toStringTag', () => {
+    // TypeScript types the tag as the literal 'Uint8Array', so override it at
+    // runtime rather than with a getter in the class body.
+    class TaggedBytes extends Uint8Array {}
+    Object.defineProperty(TaggedBytes.prototype, Symbol.toStringTag, {
+      get: () => 'TaggedBytes',
+    });
+
+    it('still encodes it as bytes', () => {
+      expect(Object.prototype.toString.call(new TaggedBytes())).toBe(
+        '[object TaggedBytes]',
+      );
+      expect(CrockfordBase32.encode(new TaggedBytes([1, 2]))).toBe('0410');
+    });
+  });
+
+  describe('when encoding an unsupported input type', () => {
+    it.each`
+      description                      | input
+      ${'a Uint8ClampedArray'}         | ${new Uint8ClampedArray([1, 2])}
+      ${'a Uint16Array'}               | ${new Uint16Array([1, 2])}
+      ${'an Int8Array'}                | ${new Int8Array([1, 2])}
+      ${'a DataView'}                  | ${new DataView(new ArrayBuffer(2))}
+      ${'an ArrayBuffer'}              | ${new ArrayBuffer(2)}
+      ${'a foreign Uint8ClampedArray'} | ${vm.runInNewContext('new Uint8ClampedArray([1, 2])')}
+      ${'a plain array'}               | ${[1, 2]}
+      ${'a single-element array'}      | ${[255]}
+      ${'a string'}                    | ${'ab'}
+      ${'a numeric string'}            | ${'12'}
+      ${'a boolean'}                   | ${true}
+      ${'null'}                        | ${null}
+      ${'undefined'}                   | ${undefined}
+      ${'a plain object'}              | ${{ length: 2, 0: 1, 1: 2 }}
+      ${'an object tagged Uint8Array'} | ${{ length: 2, 0: 1, 1: 2, [Symbol.toStringTag]: 'Uint8Array' }}
+    `(
+      'throws a TypeError for $description',
+      ({ input }: { input: unknown }) => {
+        expect(() => CrockfordBase32.encode(input as never)).toThrow(TypeError);
+      },
+    );
+
+    it('throws a TypeError with the ulid variant too', () => {
+      expect(() =>
+        CrockfordBase32.encode([1, 2] as never, { variant: 'ulid' }),
+      ).toThrow(TypeError);
     });
   });
 
@@ -1703,6 +1804,7 @@ describe('Base32Encoder', () => {
         ${'encoding a negative number'}     | ${() => CrockfordBase32.encode(-1)}
         ${'encoding a negative bigint'}     | ${() => CrockfordBase32.encode(-1n)}
         ${'encoding an unsafe integer'}     | ${() => CrockfordBase32.encode(2 ** 53)}
+        ${'encoding an unsupported type'}   | ${() => CrockfordBase32.encode([1, 2] as never)}
       `(
         'is not used for API misuse: $description',
         ({ run }: { run: () => unknown }) => {

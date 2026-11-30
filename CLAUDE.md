@@ -72,7 +72,9 @@ Every error thrown for malformed decode input extends the exported `CrockfordBas
 - `InvalidChecksumError` - the check symbol does not match.
 - `NonCanonicalInputError` - strict mode rejected the input.
 
-API misuse (negative or unsafe numbers passed to `encode()`, `checksum`/`strict` with `ulid`) throws a plain `Error`, not a `CrockfordBase32Error`.
+API misuse (negative or unsafe numbers passed to `encode()`, `checksum`/`strict` with `ulid`) throws a plain `Error`, not a `CrockfordBase32Error`. Passing `encode()` anything other than a `Uint8Array`, `number`, or `bigint` (including other typed arrays, `DataView`, and `ArrayBuffer`) throws a `TypeError`.
+
+`encode()` detects byte input with the `%TypedArray%.prototype[Symbol.toStringTag]` getter rather than `instanceof`, so Uint8Arrays from other realms (Node `vm` contexts, iframes) are accepted and spoofed `Symbol.toStringTag` values are ignored.
 
 ### TypeScript Configuration
 - Targets Node 14 (extends `@tsconfig/node14`)

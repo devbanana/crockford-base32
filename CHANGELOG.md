@@ -71,6 +71,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Number.MAX_SAFE_INTEGER`, fractional, `NaN`, or `Infinity`) with a
   clear error instead of silently encoding a float-rounded value. Pass a
   `bigint` for values larger than `Number.MAX_SAFE_INTEGER`.
+- `encode()` now accepts a `Uint8Array` created in another JavaScript realm
+  (a Node `vm` context, an iframe). Previously it failed the `instanceof`
+  check and was silently mis-encoded (`[1, 2]` gave `"00"` instead of
+  `"0410"`) or threw a confusing BigInt `TypeError`.
+- `encode()` now throws a `TypeError` for inputs that are not a
+  `Uint8Array`, `number`, or `bigint`. Previously other typed arrays
+  (`Uint8ClampedArray`, `Uint16Array`), `DataView`, `ArrayBuffer`, and
+  array-likes were silently encoded as garbage (usually `"00"`).
 - `decode()` now rejects non-ASCII characters that Unicode
   case-folding would turn into valid symbols (e.g. `ß` → `SS`, `ı` → `I`,
   `ſ` → `S`). Previously `decode('ß')` returned `<Buffer ce 40>` instead

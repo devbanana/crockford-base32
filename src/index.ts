@@ -72,6 +72,17 @@ export class InvalidChecksumError extends CrockfordBase32Error {
   }
 }
 
+const typedArrayTag = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype) as object,
+  Symbol.toStringTag,
+) as { get: (this: unknown) => string | undefined };
+
+// The %TypedArray% tag getter reads the internal element type, so it ignores
+// overridden tags and returns undefined for anything that is not a typed array.
+function typedArrayName(value: unknown): string | undefined {
+  return typedArrayTag.get.call(value);
+}
+
 /**
  * An implementation of the Crockford Base32 algorithm.
  *
@@ -85,10 +96,16 @@ export class CrockfordBase32 {
     // Buffer is a Uint8Array subclass, so this branch handles both. Copying
     // into a Buffer leaves the caller's bytes untouched and gives the rest
     // of the encoder a single type to work with.
-    const bytes =
-      input instanceof Uint8Array
-        ? Buffer.from(input)
-        : this.createBuffer(input);
+    // instanceof fails for Uint8Arrays from other realms (vm contexts,
+    // iframes), so ask the typed array internals for the element type instead.
+    let bytes: Buffer;
+    if (typedArrayName(input) === 'Uint8Array') {
+      bytes = Buffer.from(input as Uint8Array);
+    } else if (typeof input === 'number' || typeof input === 'bigint') {
+      bytes = this.createBuffer(input);
+    } else {
+      throw new TypeError('Input must be a Uint8Array, number, or bigint');
+    }
 
     const variant = options?.variant ?? 'crockford';
     const checksum = options?.checksum ?? false;

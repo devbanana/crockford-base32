@@ -91,6 +91,15 @@ CrockfordBase32.encode('ff');
 // @ts-expect-error only byte arrays are supported, not other typed arrays.
 CrockfordBase32.encode(new Uint16Array([0xff]));
 
+// @ts-expect-error Uint8ClampedArray is not a Uint8Array.
+CrockfordBase32.encode(new Uint8ClampedArray([0xff]));
+
+// @ts-expect-error DataView is not a Uint8Array.
+CrockfordBase32.encode(new DataView(new ArrayBuffer(1)));
+
+// @ts-expect-error a raw ArrayBuffer is not a Uint8Array.
+CrockfordBase32.encode(new ArrayBuffer(1));
+
 // ULID rejects the checksum option entirely, whatever its value.
 // @ts-expect-error checksums are only valid for the crockford variant.
 CrockfordBase32.encode(payload, { variant: 'ulid', checksum: true });
