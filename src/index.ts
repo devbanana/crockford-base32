@@ -393,7 +393,8 @@ export class CrockfordBase32 {
       input >>= 8n;
     }
 
-    return Buffer.from(bytes);
+    // Zero is one zero byte, matching Buffer.from([0x00])
+    return Buffer.from(bytes.length === 0 ? [0] : bytes);
   }
 
   private static asNumber(output: number[]): bigint {

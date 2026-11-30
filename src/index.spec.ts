@@ -84,6 +84,46 @@ describe('Base32Encoder', () => {
     });
   });
 
+  describe('when encoding the number zero', () => {
+    it.each`
+      label       | input
+      ${'number'} | ${0}
+      ${'bigint'} | ${0n}
+    `(
+      'encodes a zero $label as one zero byte',
+      ({ input }: { input: number | bigint }) => {
+        expect(CrockfordBase32.encode(input)).toBe('00');
+        expect(CrockfordBase32.encode(input)).toBe(
+          CrockfordBase32.encode(Buffer.from([0x00])),
+        );
+      },
+    );
+
+    it('still encodes an empty buffer as an empty string', () => {
+      expect(CrockfordBase32.encode(Buffer.from([]))).toBe('');
+    });
+
+    it.each`
+      label                  | roundTrip
+      ${'lenient'}           | ${() => CrockfordBase32.decode(CrockfordBase32.encode(0), { asNumber: true })}
+      ${'strict'}            | ${() => CrockfordBase32.decode(CrockfordBase32.encode(0), { asNumber: true, strict: true })}
+      ${'ulid'}              | ${() => CrockfordBase32.decode(CrockfordBase32.encode(0, { variant: 'ulid' }), { asNumber: true, variant: 'ulid' })}
+      ${'checksum'}          | ${() => CrockfordBase32.decode(CrockfordBase32.encode(0, { checksum: true }), { asNumber: true, checksum: true })}
+      ${'strict + checksum'} | ${() => CrockfordBase32.decode(CrockfordBase32.encode(0, { checksum: true }), { asNumber: true, checksum: true, strict: true })}
+    `(
+      'round-trips zero through $label decoding',
+      ({ roundTrip }: { roundTrip: () => bigint }) => {
+        expect(roundTrip()).toBe(0n);
+      },
+    );
+
+    it('produces a checksummed zero that verifies, including in strict mode', () => {
+      const encoded = CrockfordBase32.encode(0, { checksum: true });
+      expect(CrockfordBase32.verify(encoded)).toBe(true);
+      expect(CrockfordBase32.verify(encoded, { strict: true })).toBe(true);
+    });
+  });
+
   describe('when encoding with a checksum', () => {
     it('appends a single check symbol', () => {
       // 0xff = 255, encoded as 'ZW'; 255 % 37 = 33 -> '~'
@@ -111,9 +151,9 @@ describe('Base32Encoder', () => {
       expect(CrockfordBase32.encode(255n, { checksum: true })).toBe('ZW~');
     });
 
-    it('produces a "0" check symbol when input is the number zero', () => {
-      // encode(0) is ''; 0 % 37 = 0 -> '0'
-      expect(CrockfordBase32.encode(0, { checksum: true })).toBe('0');
+    it('appends a "0" check symbol when input is the number zero', () => {
+      // encode(0) is '00'; 0 % 37 = 0 -> '0'
+      expect(CrockfordBase32.encode(0, { checksum: true })).toBe('000');
     });
 
     it('produces a "0" check symbol for an empty buffer', () => {
@@ -211,8 +251,8 @@ describe('Base32Encoder', () => {
     });
 
     it('can encode zero as a number', () => {
-      // Numeric zero has no bits to encode, so it produces an empty string
-      expect(CrockfordBase32.encode(0, { variant: 'ulid' })).toBe('');
+      // Numeric zero is one zero byte, like Buffer.from([0x00])
+      expect(CrockfordBase32.encode(0, { variant: 'ulid' })).toBe('00');
     });
 
     it('can encode a bigint', () => {
@@ -220,7 +260,7 @@ describe('Base32Encoder', () => {
     });
 
     it('can encode zero as a bigint', () => {
-      expect(CrockfordBase32.encode(0n, { variant: 'ulid' })).toBe('');
+      expect(CrockfordBase32.encode(0n, { variant: 'ulid' })).toBe('00');
     });
 
     it('can encode a real ULID', () => {

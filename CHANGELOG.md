@@ -49,6 +49,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An invalid lowercase letter is now reported as typed: `decode('zu')`
   throws `Invalid base 32 character found in string: u` (previously `U`).
+- `encode(0)` and `encode(0n)` now return `"00"` (previously `""`), in both
+  the default and `ulid` variants. Numeric zero is now encoded as one zero
+  byte, the same as `encode(Buffer.from([0x00]))`. With a checksum, this
+  makes `encode(0, { checksum: true })` return `"000"` (previously `"0"`).
+  Decoding `""` still returns `0n` with `asNumber: true`, so values stored
+  by earlier versions still decode. Empty `Buffer` and `Uint8Array` input
+  still encodes to `""`.
 
 ### Fixed
 

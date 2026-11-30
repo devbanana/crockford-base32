@@ -76,13 +76,14 @@ not validate that input is a valid ULID, require 16-byte buffers or
 26-character strings, generate ULIDs, validate timestamps, or enforce ULID
 overflow rules.
 
-Empty binary input and numeric zero both encode to the empty string, since
-neither has any bits to encode:
+Empty binary input encodes to the empty string, since it has no bits to
+encode. Numeric zero is encoded as one zero byte, in both variants:
 
 ```javascript
 CrockfordBase32.encode(Buffer.from([]), { variant: 'ulid' }); // ""
 CrockfordBase32.decode('', { variant: 'ulid' }).length; // 0
-CrockfordBase32.encode(0, { variant: 'ulid' }); // ""
+CrockfordBase32.encode(0, { variant: 'ulid' }); // "00"
+CrockfordBase32.encode(0); // "00"
 ```
 
 ### Migrating from 1.x
