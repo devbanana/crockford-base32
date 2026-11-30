@@ -16,8 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `0xff` encodes as `ZW~`). This follows the test vectors in
   [draft-crockford-davis-base32-for-humans-01](https://datatracker.ietf.org/doc/html/draft-crockford-davis-base32-for-humans-01).
   Defaults to
-  `false`; passing `{ variant: 'ulid', checksum: true }` is rejected at
-  both the type level and runtime since ULID has no checksum concept.
+  `false`; passing `checksum` with `{ variant: 'ulid' }` (even `false`) is
+  rejected at both the type level and runtime since ULID has no checksum
+  concept.
 - `strict` option on `decode()` that accepts only canonical input, meaning
   exactly what `encode()` would produce for the decoded bytes. Input with
   non-zero padding bits (e.g. `ZZ`) or an impossible length (e.g. `000000`)

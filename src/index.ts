@@ -90,7 +90,7 @@ export class CrockfordBase32 {
     const checksum = options?.checksum ?? false;
 
     if (variant === 'ulid') {
-      if (checksum) {
+      if (options?.checksum !== undefined) {
         throw new Error('Checksums are not supported with the ulid variant');
       }
       return this.encodeUlid(bytes);
@@ -150,44 +150,47 @@ export class CrockfordBase32 {
     // into the original input.
     const original = input;
     const offsets: number[] = [];
-    let normalized = '';
+    // Keep characters as an array: joining them into a string would let
+    // surrogates on either side of a hyphen pair up into a bogus code point.
+    const normalized: string[] = [];
     let offset = 0;
     for (const character of original) {
       if (character !== '-') {
-        normalized += character
-          .replace(/[a-z]/, letter => letter.toUpperCase())
-          .replace('O', '0')
-          .replace(/[IL]/, '1');
+        normalized.push(
+          character
+            .replace(/[a-z]/, letter => letter.toUpperCase())
+            .replace('O', '0')
+            .replace(/[IL]/, '1'),
+        );
         offsets.push(offset);
       }
       offset += character.length;
     }
-    input = normalized;
 
     const variant = options?.variant ?? 'crockford';
     const checksum = options?.checksum ?? false;
 
     if (variant === 'ulid') {
-      if (checksum) {
+      if (options?.checksum !== undefined) {
         throw new Error('Checksums are not supported with the ulid variant');
       }
       if (options?.strict !== undefined) {
         throw new Error('Strict mode is not supported with the ulid variant');
       }
-      return this.decodeUlid(input, original, offsets, options);
+      return this.decodeUlid(normalized, original, offsets, options);
     }
 
     let providedCheck: string | null = null;
     if (checksum) {
-      if (input.length === 0) {
+      if (normalized.length === 0) {
         throw new InvalidChecksumCharacterError(
           'Cannot validate checksum: input is empty',
         );
       }
 
-      // Take the last code point, not the last UTF-16 unit, so astral
-      // characters are reported whole.
-      const last = Array.from(input).pop() as string;
+      // The last code point, not the last UTF-16 unit, so astral characters
+      // are reported whole.
+      const last = normalized.pop() as string;
       if ((characters + checksumCharacters).indexOf(last) === -1) {
         throw new InvalidChecksumCharacterError(
           `Invalid checksum character: ${last}`,
@@ -196,7 +199,6 @@ export class CrockfordBase32 {
       }
 
       providedCheck = last;
-      input = input.slice(0, -last.length);
     }
 
     let position = 0;
@@ -205,7 +207,7 @@ export class CrockfordBase32 {
     let bitsRead = 0;
     let buffer = 0;
 
-    for (const character of input) {
+    for (const character of normalized) {
       const byte = characters.indexOf(character);
       if (byte === -1) {
         throw this.invalidCharacter(original, offsets[position]);
@@ -304,7 +306,7 @@ export class CrockfordBase32 {
   }
 
   private static decodeUlid(
-    input: string,
+    input: string[],
     original: string,
     offsets: number[],
     options?: DecodeAsNumberOptions | DecodeAsBufferOptions,

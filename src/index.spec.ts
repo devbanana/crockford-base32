@@ -200,12 +200,25 @@ describe('Base32Encoder', () => {
       expect(buffer.toString()).toBe('test');
     });
 
-    it('rejects checksum: true with the ulid variant at runtime', () => {
+    it.each([true, false])(
+      'rejects checksum: %p with the ulid variant at runtime',
+      value => {
+        expect(() =>
+          CrockfordBase32.encode(Buffer.from([0xff]), {
+            variant: 'ulid',
+            // @ts-expect-error - the type system should reject this combination
+            checksum: value,
+          }),
+        ).toThrowError('Checksums are not supported with the ulid variant');
+      },
+    );
+
+    it('rejects checksum: false with the ulid variant when encoding a number', () => {
       expect(() =>
-        CrockfordBase32.encode(Buffer.from([0xff]), {
+        CrockfordBase32.encode(255, {
           variant: 'ulid',
           // @ts-expect-error - the type system should reject this combination
-          checksum: true,
+          checksum: false,
         }),
       ).toThrowError('Checksums are not supported with the ulid variant');
     });
@@ -629,11 +642,13 @@ describe('Base32Encoder', () => {
     });
 
     it.each`
-      input         | reported    | description
-      ${'ZW😀'}     | ${'😀'}     | ${'an astral character, reported whole'}
-      ${'ZW\uD83D'} | ${'\uD83D'} | ${'a lone high surrogate, reported as-is'}
-      ${'ZW\uDE00'} | ${'\uDE00'} | ${'a lone low surrogate, without the preceding character'}
-      ${'😀\uDE00'} | ${'\uDE00'} | ${'a lone low surrogate after an astral character'}
+      input                  | reported    | description
+      ${'ZW😀'}              | ${'😀'}     | ${'an astral character, reported whole'}
+      ${'ZW\uD83D'}          | ${'\uD83D'} | ${'a lone high surrogate, reported as-is'}
+      ${'ZW\uDE00'}          | ${'\uDE00'} | ${'a lone low surrogate, without the preceding character'}
+      ${'😀\uDE00'}          | ${'\uDE00'} | ${'a lone low surrogate after an astral character'}
+      ${'ZW\uD83D-\uDE00'}   | ${'\uDE00'} | ${'a lone low surrogate not joined across a hyphen'}
+      ${'ZW\uD83D--\uDE00-'} | ${'\uDE00'} | ${'a lone low surrogate not joined across hyphens, before a trailing hyphen'}
     `(
       'in the check symbol position, reports $description',
       ({ input, reported }: { input: string; reported: string }) => {
@@ -706,12 +721,26 @@ describe('Base32Encoder', () => {
       );
     });
 
-    it('rejects checksum: true with the ulid variant at runtime', () => {
+    it.each([true, false])(
+      'rejects checksum: %p with the ulid variant at runtime',
+      value => {
+        expect(() =>
+          // @ts-expect-error - the type system should reject this combination
+          CrockfordBase32.decode('ZW~', {
+            variant: 'ulid',
+            checksum: value,
+          }),
+        ).toThrowError('Checksums are not supported with the ulid variant');
+      },
+    );
+
+    it('rejects checksum: false with the ulid variant when decoding as a number', () => {
       expect(() =>
         // @ts-expect-error - the type system should reject this combination
-        CrockfordBase32.decode('ZW~', {
+        CrockfordBase32.decode('7Z', {
           variant: 'ulid',
-          checksum: true,
+          checksum: false,
+          asNumber: true,
         }),
       ).toThrowError('Checksums are not supported with the ulid variant');
     });
@@ -1255,26 +1284,29 @@ describe('Base32Encoder', () => {
 
     describe('InvalidCharacterError', () => {
       it.each`
-        input       | options                                | character | index | description
-        ${'T&ZQ'}   | ${undefined}                           | ${'&'}    | ${1}  | ${'default decode'}
-        ${'T&ZQ'}   | ${{ asNumber: true }}                  | ${'&'}    | ${1}  | ${'decode as number'}
-        ${'Z&W~'}   | ${{ checksum: true }}                  | ${'&'}    | ${1}  | ${'body of a checksummed string'}
-        ${'T&ZQ'}   | ${{ strict: true }}                    | ${'&'}    | ${1}  | ${'strict decode'}
-        ${'Z$Z'}    | ${{ variant: 'ulid' }}                 | ${'$'}    | ${1}  | ${'ulid variant'}
-        ${'Z$Z'}    | ${{ variant: 'ulid', asNumber: true }} | ${'$'}    | ${1}  | ${'ulid variant as number'}
-        ${'&'}      | ${undefined}                           | ${'&'}    | ${0}  | ${'first character'}
-        ${'ABC&'}   | ${undefined}                           | ${'&'}    | ${3}  | ${'last character'}
-        ${'AB&C$'}  | ${undefined}                           | ${'&'}    | ${2}  | ${'first of several invalid characters'}
-        ${'AB-C&'}  | ${undefined}                           | ${'&'}    | ${4}  | ${'after a hyphen (index into original input)'}
-        ${'A--B-&'} | ${{ variant: 'ulid' }}                 | ${'&'}    | ${5}  | ${'after hyphens in the ulid variant'}
-        ${'ilo&'}   | ${undefined}                           | ${'&'}    | ${3}  | ${'after lowercase and translated letters'}
-        ${'zu'}     | ${undefined}                           | ${'u'}    | ${1}  | ${'lowercase invalid letter (reported as typed)'}
-        ${'zu'}     | ${{ variant: 'ulid' }}                 | ${'u'}    | ${1}  | ${'lowercase invalid letter in the ulid variant'}
-        ${'Aß0'}    | ${undefined}                           | ${'ß'}    | ${1}  | ${'non-ASCII character that case-folds into the alphabet'}
-        ${'0ı'}     | ${{ variant: 'ulid' }}                 | ${'ı'}    | ${1}  | ${'non-ASCII character in the ulid variant'}
-        ${'A😀0'}   | ${undefined}                           | ${'😀'}   | ${1}  | ${'astral character (reported whole)'}
-        ${'😀'}     | ${{ variant: 'ulid' }}                 | ${'😀'}   | ${0}  | ${'astral character in the ulid variant'}
-        ${'A😀&'}   | ${undefined}                           | ${'😀'}   | ${1}  | ${'astral character before another invalid character'}
+        input                | options                                | character   | index | description
+        ${'T&ZQ'}            | ${undefined}                           | ${'&'}      | ${1}  | ${'default decode'}
+        ${'T&ZQ'}            | ${{ asNumber: true }}                  | ${'&'}      | ${1}  | ${'decode as number'}
+        ${'Z&W~'}            | ${{ checksum: true }}                  | ${'&'}      | ${1}  | ${'body of a checksummed string'}
+        ${'T&ZQ'}            | ${{ strict: true }}                    | ${'&'}      | ${1}  | ${'strict decode'}
+        ${'Z$Z'}             | ${{ variant: 'ulid' }}                 | ${'$'}      | ${1}  | ${'ulid variant'}
+        ${'Z$Z'}             | ${{ variant: 'ulid', asNumber: true }} | ${'$'}      | ${1}  | ${'ulid variant as number'}
+        ${'&'}               | ${undefined}                           | ${'&'}      | ${0}  | ${'first character'}
+        ${'ABC&'}            | ${undefined}                           | ${'&'}      | ${3}  | ${'last character'}
+        ${'AB&C$'}           | ${undefined}                           | ${'&'}      | ${2}  | ${'first of several invalid characters'}
+        ${'AB-C&'}           | ${undefined}                           | ${'&'}      | ${4}  | ${'after a hyphen (index into original input)'}
+        ${'A--B-&'}          | ${{ variant: 'ulid' }}                 | ${'&'}      | ${5}  | ${'after hyphens in the ulid variant'}
+        ${'ilo&'}            | ${undefined}                           | ${'&'}      | ${3}  | ${'after lowercase and translated letters'}
+        ${'zu'}              | ${undefined}                           | ${'u'}      | ${1}  | ${'lowercase invalid letter (reported as typed)'}
+        ${'zu'}              | ${{ variant: 'ulid' }}                 | ${'u'}      | ${1}  | ${'lowercase invalid letter in the ulid variant'}
+        ${'Aß0'}             | ${undefined}                           | ${'ß'}      | ${1}  | ${'non-ASCII character that case-folds into the alphabet'}
+        ${'0ı'}              | ${{ variant: 'ulid' }}                 | ${'ı'}      | ${1}  | ${'non-ASCII character in the ulid variant'}
+        ${'A😀0'}            | ${undefined}                           | ${'😀'}     | ${1}  | ${'astral character (reported whole)'}
+        ${'😀'}              | ${{ variant: 'ulid' }}                 | ${'😀'}     | ${0}  | ${'astral character in the ulid variant'}
+        ${'Z\uD83D-\uDE00W'} | ${undefined}                           | ${'\uD83D'} | ${1}  | ${'lone high surrogate not joined across a hyphen'}
+        ${'Z\uD83D-\uDE00W'} | ${{ variant: 'ulid' }}                 | ${'\uD83D'} | ${1}  | ${'lone high surrogate not joined across a hyphen in the ulid variant'}
+        ${'Z\uD83D-\uDE00W'} | ${{ checksum: true }}                  | ${'\uD83D'} | ${1}  | ${'lone high surrogate not joined across a hyphen in a checksummed body'}
+        ${'A😀&'}            | ${undefined}                           | ${'😀'}     | ${1}  | ${'astral character before another invalid character'}
       `(
         'is thrown with character and index for $description',
         ({
@@ -1337,13 +1369,14 @@ describe('Base32Encoder', () => {
 
     describe('InvalidChecksumCharacterError', () => {
       it.each`
-        input         | character   | description
-        ${'ZW!'}      | ${'!'}      | ${'an ASCII character'}
-        ${'ZW-!'}     | ${'!'}      | ${'a character after a hyphen'}
-        ${'ZW😀'}     | ${'😀'}     | ${'an astral character, reported whole'}
-        ${'ZW\uD83D'} | ${'\uD83D'} | ${'a lone high surrogate'}
-        ${'ZW\uDE00'} | ${'\uDE00'} | ${'a lone low surrogate'}
-        ${'!'}        | ${'!'}      | ${'input that is only the check character'}
+        input                | character   | description
+        ${'ZW!'}             | ${'!'}      | ${'an ASCII character'}
+        ${'ZW-!'}            | ${'!'}      | ${'a character after a hyphen'}
+        ${'ZW😀'}            | ${'😀'}     | ${'an astral character, reported whole'}
+        ${'ZW\uD83D'}        | ${'\uD83D'} | ${'a lone high surrogate'}
+        ${'ZW\uDE00'}        | ${'\uDE00'} | ${'a lone low surrogate'}
+        ${'ZW\uD83D-\uDE00'} | ${'\uDE00'} | ${'a lone low surrogate not joined across a hyphen'}
+        ${'!'}               | ${'!'}      | ${'input that is only the check character'}
       `(
         'exposes the rejected check character for $description',
         ({ input, character }: { input: string; character: string }) => {
