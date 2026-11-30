@@ -1295,6 +1295,69 @@ describe('Base32Encoder', () => {
       });
     });
 
+    describe('InvalidChecksumCharacterError', () => {
+      it.each`
+        input         | character   | description
+        ${'ZW!'}      | ${'!'}      | ${'an ASCII character'}
+        ${'ZW-!'}     | ${'!'}      | ${'a character after a hyphen'}
+        ${'ZW😀'}     | ${'😀'}     | ${'an astral character, reported whole'}
+        ${'ZW\uD83D'} | ${'\uD83D'} | ${'a lone high surrogate'}
+        ${'ZW\uDE00'} | ${'\uDE00'} | ${'a lone low surrogate'}
+        ${'!'}        | ${'!'}      | ${'input that is only the check character'}
+      `(
+        'exposes the rejected check character for $description',
+        ({ input, character }: { input: string; character: string }) => {
+          const error = thrownBy(() =>
+            CrockfordBase32.decode(input, { checksum: true }),
+          ) as InvalidChecksumCharacterError;
+
+          expect(error).toBeInstanceOf(InvalidChecksumCharacterError);
+          expect(error.character).toBe(character);
+          expect(error.message).toBe(
+            `Invalid checksum character: ${character}`,
+          );
+        },
+      );
+
+      it('exposes the check character when decoding as a number', () => {
+        const error = thrownBy(() =>
+          CrockfordBase32.decode('ZW!', { checksum: true, asNumber: true }),
+        ) as InvalidChecksumCharacterError;
+        expect(error.character).toBe('!');
+      });
+
+      it('exposes the check character in strict mode', () => {
+        const error = thrownBy(() =>
+          CrockfordBase32.decode('ZW!', { checksum: true, strict: true }),
+        ) as InvalidChecksumCharacterError;
+        expect(error.character).toBe('!');
+      });
+
+      it('has a null character for empty input', () => {
+        const error = thrownBy(() =>
+          CrockfordBase32.decode('', { checksum: true }),
+        ) as InvalidChecksumCharacterError;
+
+        expect(error).toBeInstanceOf(InvalidChecksumCharacterError);
+        expect(error.character).toBeNull();
+        expect(error.message).toBe('Cannot validate checksum: input is empty');
+      });
+
+      it('has a null character for input that is only hyphens', () => {
+        const error = thrownBy(() =>
+          CrockfordBase32.decode('---', { checksum: true }),
+        ) as InvalidChecksumCharacterError;
+        expect(error.character).toBeNull();
+      });
+
+      it('has a descriptive name', () => {
+        const error = thrownBy(() =>
+          CrockfordBase32.decode('ZW!', { checksum: true }),
+        );
+        expect((error as Error).name).toBe('InvalidChecksumCharacterError');
+      });
+    });
+
     describe('CrockfordBase32Error', () => {
       it.each`
         description                     | run                                                        | errorClass

@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   non-canonical input.
 - Exported `InvalidChecksumCharacterError` and `InvalidChecksumError`
   classes for `instanceof` discrimination of `decode()` checksum failures.
+  `InvalidChecksumCharacterError` exposes the rejected check `character`,
+  or `null` when the input is empty.
 - `encode()` now accepts a `Uint8Array` in addition to `Buffer`, `number`,
   or `bigint`. The input is copied, so the caller's bytes are never
   modified. `decode()` still returns a `Buffer`.

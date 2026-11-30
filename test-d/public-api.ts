@@ -303,3 +303,11 @@ declare const invalidCharacterError: InvalidCharacterError;
 invalidCharacterError.character = 'x';
 // @ts-expect-error index is readonly.
 invalidCharacterError.index = 0;
+
+type InvalidChecksumCharacterErrorCharacterIsNullableString = Assert<
+  IsExact<InvalidChecksumCharacterError['character'], string | null>
+>;
+
+declare const invalidChecksumCharacterError: InvalidChecksumCharacterError;
+// @ts-expect-error character is readonly.
+invalidChecksumCharacterError.character = 'x';

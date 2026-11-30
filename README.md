@@ -159,6 +159,7 @@ try {
   CrockfordBase32.decode('ZW!', { checksum: true });
 } catch (err) {
   err instanceof InvalidChecksumCharacterError; // true — '!' is not a valid check character
+  err.character; // '!'
 }
 
 try {
@@ -270,6 +271,10 @@ try {
 `index` is a UTF-16 offset, so `input.slice(err.index)` starts with
 `err.character`. A character is reported as typed, so `decode('zu')` reports
 `'u'`.
+
+`InvalidChecksumCharacterError` also has `character`, the rejected check
+symbol. It is `null` when the input is empty and there is no check symbol to
+report.
 
 Mistakes in how the API is called, such as passing a negative number to
 `encode()` or combining `checksum` with the `ulid` variant, throw a plain

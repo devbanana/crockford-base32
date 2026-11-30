@@ -43,7 +43,12 @@ export class InvalidCharacterError extends CrockfordBase32Error {
 }
 
 export class InvalidChecksumCharacterError extends CrockfordBase32Error {
-  constructor(message: string) {
+  /**
+   * @param message Human-readable description.
+   * @param character The rejected check character, reported whole, or null
+   *   when the input had none.
+   */
+  constructor(message: string, readonly character: string | null = null) {
     super(message);
     this.name = 'InvalidChecksumCharacterError';
   }
@@ -186,6 +191,7 @@ export class CrockfordBase32 {
       if ((characters + checksumCharacters).indexOf(last) === -1) {
         throw new InvalidChecksumCharacterError(
           `Invalid checksum character: ${last}`,
+          last,
         );
       }
 
