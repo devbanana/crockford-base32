@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-01
+
 ### Added
 
 - `checksum` option on `encode()` and `decode()` for appending and
@@ -145,7 +147,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ability to encode a number to base 32
 - Ability to decode a base 32 string to a buffer
 
-[unreleased]: https://github.com/devbanana/crockford-base32/compare/2.1.0...HEAD
+[unreleased]: https://github.com/devbanana/crockford-base32/compare/2.2.0...HEAD
+[2.2.0]: https://github.com/devbanana/crockford-base32/compare/2.1.0...2.2.0
 [2.1.0]: https://github.com/devbanana/crockford-base32/compare/2.0.0...2.1.0
 [2.0.0]: https://github.com/devbanana/crockford-base32/compare/1.1.0...2.0.0
 [1.1.0]: https://github.com/devbanana/crockford-base32/compare/1.0.1...1.1.0
