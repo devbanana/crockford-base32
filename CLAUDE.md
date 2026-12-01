@@ -68,7 +68,7 @@ Options:
 ### Errors
 Every error thrown for malformed decode input extends the exported `CrockfordBase32Error`:
 - `InvalidCharacterError` - a character outside the alphabet. Exposes `character` (as typed, astral characters whole) and `index` (UTF-16 offset into the original input, counting hyphens).
-- `InvalidChecksumCharacterError` - the check symbol is not a valid check character, or the input is empty. Exposes `character` (`null` for empty input).
+- `InvalidCheckSymbolError` - the last character is not a valid check symbol, or the input is empty. Exposes `character` (`null` for empty input).
 - `InvalidChecksumError` - the check symbol does not match.
 - `NonCanonicalInputError` - strict mode rejected the input.
 

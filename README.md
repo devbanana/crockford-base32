@@ -156,7 +156,7 @@ CrockfordBase32.decode('0B1', { checksum: true }).toString('hex'); // 02c0
 ```
 
 `strict: true` rejects non-zero padding bits, so the byte length can't change
-and every single-character substitution is caught:
+and every substitution of one symbol for another is caught:
 
 ```javascript
 CrockfordBase32.decode('0B1', { checksum: true, strict: true }); // throws NonCanonicalInputError
@@ -182,14 +182,14 @@ When validation fails, `decode()` throws one of two exported error classes:
 ```javascript
 const {
   CrockfordBase32,
-  InvalidChecksumCharacterError,
+  InvalidCheckSymbolError,
   InvalidChecksumError,
 } = require('crockford-base32');
 
 try {
   CrockfordBase32.decode('ZW!', { checksum: true });
 } catch (err) {
-  err instanceof InvalidChecksumCharacterError; // true — '!' is not a valid check character
+  err instanceof InvalidCheckSymbolError; // true — '!' is not a valid check symbol
   err.character; // '!'
 }
 
@@ -211,7 +211,7 @@ For a yes/no check without try/catch, pass the same options to `isValid()`
 ```javascript
 CrockfordBase32.isValid('ZW~', { checksum: true }); // true
 CrockfordBase32.isValid('ZW0', { checksum: true }); // false (mismatched checksum)
-CrockfordBase32.isValid('ZW!', { checksum: true }); // false (invalid check character)
+CrockfordBase32.isValid('ZW!', { checksum: true }); // false (invalid check symbol)
 CrockfordBase32.isValid('', { checksum: true }); // false (empty input)
 CrockfordBase32.isValid('ZW~'); // false ('~' is not data without checksum: true)
 ```
@@ -322,12 +322,12 @@ rejected at both the type level and runtime, because re-encoding through the
 Every error `decode()` or `canonicalize()` throws for malformed input extends the exported
 `CrockfordBase32Error`, so one `instanceof` check catches them all:
 
-| Class                           | Thrown when                                                        |
-| ------------------------------- | ------------------------------------------------------------------ |
-| `InvalidCharacterError`         | A character is not in the alphabet                                 |
-| `InvalidChecksumCharacterError` | The check symbol is not a valid check character, or input is empty |
-| `InvalidChecksumError`          | The check symbol does not match the value                          |
-| `NonCanonicalInputError`        | Strict mode rejects non-canonical input                            |
+| Class                     | Thrown when                                                       |
+| ------------------------- | ----------------------------------------------------------------- |
+| `InvalidCharacterError`   | A character is not in the alphabet                                |
+| `InvalidCheckSymbolError` | The last character is not a valid check symbol, or input is empty |
+| `InvalidChecksumError`    | The check symbol does not match the value                         |
+| `NonCanonicalInputError`  | Strict mode rejects non-canonical input                           |
 
 `InvalidCharacterError` also reports which character was rejected and where it
 appears in the original input, counting hyphens:
@@ -353,7 +353,7 @@ try {
 `err.character`. A character is reported as typed, so `decode('zu')` reports
 `'u'`.
 
-`InvalidChecksumCharacterError` also has `character`, the rejected check
+`InvalidCheckSymbolError` also has `character`, the rejected check
 symbol. It is `null` when the input is empty and there is no check symbol to
 report.
 

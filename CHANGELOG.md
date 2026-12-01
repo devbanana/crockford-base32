@@ -37,9 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   canonicalize to the same value exactly when they decode to the same bytes.
   Takes `checksum` and `strict`, and throws the same errors as `decode()`.
   The `ulid` variant is rejected at both the type level and runtime.
-- Exported `InvalidChecksumCharacterError` and `InvalidChecksumError`
+- Exported `InvalidCheckSymbolError` and `InvalidChecksumError`
   classes for `instanceof` discrimination of `decode()` checksum failures.
-  `InvalidChecksumCharacterError` exposes the rejected check `character`,
+  `InvalidCheckSymbolError` exposes the rejected check `character`,
   or `null` when the input is empty.
 - `encode()` now accepts a `Uint8Array` in addition to `Buffer`, `number`,
   or `bigint`. The input is copied, so the caller's bytes are never
@@ -49,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `index` (a UTF-16 offset into the original input, so hyphens are
   counted). The message is unchanged.
 - Exported `CrockfordBase32Error`, the base class of every error thrown for
-  malformed input (`InvalidCharacterError`, `InvalidChecksumCharacterError`,
+  malformed input (`InvalidCharacterError`, `InvalidCheckSymbolError`,
   `InvalidChecksumError`, `NonCanonicalInputError`). Errors for API misuse,
   such as a negative number passed to `encode()`, remain plain `Error`s.
 
@@ -85,7 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of throwing.
 - With `checksum: true`, an emoji or other astral character in the check
   symbol position is now reported whole in the
-  `InvalidChecksumCharacterError` message. Previously the message showed
+  `InvalidCheckSymbolError` message. Previously the message showed
   only its trailing half (a lone surrogate).
 
 ## [2.1.0] - 2026-04-25

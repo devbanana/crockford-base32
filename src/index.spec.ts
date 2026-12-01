@@ -2,7 +2,7 @@ import {
   CrockfordBase32,
   CrockfordBase32Error,
   InvalidCharacterError,
-  InvalidChecksumCharacterError,
+  InvalidCheckSymbolError,
   InvalidChecksumError,
   NonCanonicalInputError,
 } from './index';
@@ -732,15 +732,15 @@ describe('Base32Encoder', () => {
       ).toBe('5068');
     });
 
-    it('throws InvalidChecksumCharacterError on empty input', () => {
+    it('throws InvalidCheckSymbolError on empty input', () => {
       expect(() => CrockfordBase32.decode('', { checksum: true })).toThrow(
-        InvalidChecksumCharacterError,
+        InvalidCheckSymbolError,
       );
     });
 
-    it('throws InvalidChecksumCharacterError on invalid trailing character', () => {
+    it('throws InvalidCheckSymbolError on invalid trailing character', () => {
       expect(() => CrockfordBase32.decode('ZW!', { checksum: true })).toThrow(
-        InvalidChecksumCharacterError,
+        InvalidCheckSymbolError,
       );
     });
 
@@ -756,9 +756,7 @@ describe('Base32Encoder', () => {
       'in the check symbol position, reports $description',
       ({ input, reported }: { input: string; reported: string }) => {
         expect(() => CrockfordBase32.decode(input, { checksum: true })).toThrow(
-          new InvalidChecksumCharacterError(
-            `Invalid checksum character: ${reported}`,
-          ),
+          new InvalidCheckSymbolError(`Invalid check symbol: ${reported}`),
         );
       },
     );
@@ -802,11 +800,11 @@ describe('Base32Encoder', () => {
       ${'ı'}    | ${'dotless i (upper-cases to I, then 1)'}
       ${'ß'}    | ${'sharp s (upper-cases to SS)'}
     `(
-      'throws InvalidChecksumCharacterError for non-ASCII $description in the check position',
+      'throws InvalidCheckSymbolError for non-ASCII $description in the check position',
       ({ character }: { character: string }) => {
         expect(() =>
           CrockfordBase32.decode(`04${character}`, { checksum: true }),
-        ).toThrow(InvalidChecksumCharacterError);
+        ).toThrow(InvalidCheckSymbolError);
       },
     );
 
@@ -849,11 +847,11 @@ describe('Base32Encoder', () => {
     });
 
     it('exports error classes that extend Error and have proper names', () => {
-      const charErr = new InvalidChecksumCharacterError('msg');
+      const charErr = new InvalidCheckSymbolError('msg');
       const sumErr = new InvalidChecksumError('msg');
       expect(charErr).toBeInstanceOf(Error);
       expect(sumErr).toBeInstanceOf(Error);
-      expect(charErr.name).toBe('InvalidChecksumCharacterError');
+      expect(charErr.name).toBe('InvalidCheckSymbolError');
       expect(sumErr.name).toBe('InvalidChecksumError');
     });
   });
@@ -1082,7 +1080,7 @@ describe('Base32Encoder', () => {
         }
         expect(caught).toBeInstanceOf(NonCanonicalInputError);
         expect(caught).not.toBeInstanceOf(InvalidChecksumError);
-        expect(caught).not.toBeInstanceOf(InvalidChecksumCharacterError);
+        expect(caught).not.toBeInstanceOf(InvalidCheckSymbolError);
       });
     });
   });
@@ -1373,8 +1371,8 @@ describe('Base32Encoder', () => {
 
       it.each`
         input    | errorClass
-        ${''}    | ${InvalidChecksumCharacterError}
-        ${'ZW!'} | ${InvalidChecksumCharacterError}
+        ${''}    | ${InvalidCheckSymbolError}
+        ${'ZW!'} | ${InvalidCheckSymbolError}
         ${'ZW0'} | ${InvalidChecksumError}
         ${'UAX'} | ${InvalidCharacterError}
       `(
@@ -1696,11 +1694,11 @@ describe('Base32Encoder', () => {
         expect(typeof (error as Error).stack).toBe('string');
       });
 
-      it('is not thrown for an invalid checksum character', () => {
+      it('is not thrown for an invalid check symbol', () => {
         const error = thrownBy(() =>
           CrockfordBase32.decode('ZW!', { checksum: true }),
         );
-        expect(error).toBeInstanceOf(InvalidChecksumCharacterError);
+        expect(error).toBeInstanceOf(InvalidCheckSymbolError);
         expect(error).not.toBeInstanceOf(InvalidCharacterError);
       });
 
@@ -1709,7 +1707,7 @@ describe('Base32Encoder', () => {
       });
     });
 
-    describe('InvalidChecksumCharacterError', () => {
+    describe('InvalidCheckSymbolError', () => {
       it.each`
         input                | character   | description
         ${'ZW!'}             | ${'!'}      | ${'an ASCII character'}
@@ -1724,36 +1722,34 @@ describe('Base32Encoder', () => {
         ({ input, character }: { input: string; character: string }) => {
           const error = thrownBy(() =>
             CrockfordBase32.decode(input, { checksum: true }),
-          ) as InvalidChecksumCharacterError;
+          ) as InvalidCheckSymbolError;
 
-          expect(error).toBeInstanceOf(InvalidChecksumCharacterError);
+          expect(error).toBeInstanceOf(InvalidCheckSymbolError);
           expect(error.character).toBe(character);
-          expect(error.message).toBe(
-            `Invalid checksum character: ${character}`,
-          );
+          expect(error.message).toBe(`Invalid check symbol: ${character}`);
         },
       );
 
       it('exposes the check character when decoding as a number', () => {
         const error = thrownBy(() =>
           CrockfordBase32.decode('ZW!', { checksum: true, asNumber: true }),
-        ) as InvalidChecksumCharacterError;
+        ) as InvalidCheckSymbolError;
         expect(error.character).toBe('!');
       });
 
       it('exposes the check character in strict mode', () => {
         const error = thrownBy(() =>
           CrockfordBase32.decode('ZW!', { checksum: true, strict: true }),
-        ) as InvalidChecksumCharacterError;
+        ) as InvalidCheckSymbolError;
         expect(error.character).toBe('!');
       });
 
       it('has a null character for empty input', () => {
         const error = thrownBy(() =>
           CrockfordBase32.decode('', { checksum: true }),
-        ) as InvalidChecksumCharacterError;
+        ) as InvalidCheckSymbolError;
 
-        expect(error).toBeInstanceOf(InvalidChecksumCharacterError);
+        expect(error).toBeInstanceOf(InvalidCheckSymbolError);
         expect(error.character).toBeNull();
         expect(error.message).toBe('Cannot validate checksum: input is empty');
       });
@@ -1761,7 +1757,7 @@ describe('Base32Encoder', () => {
       it('has a null character for input that is only hyphens', () => {
         const error = thrownBy(() =>
           CrockfordBase32.decode('---', { checksum: true }),
-        ) as InvalidChecksumCharacterError;
+        ) as InvalidCheckSymbolError;
         expect(error.character).toBeNull();
       });
 
@@ -1769,18 +1765,18 @@ describe('Base32Encoder', () => {
         const error = thrownBy(() =>
           CrockfordBase32.decode('ZW!', { checksum: true }),
         );
-        expect((error as Error).name).toBe('InvalidChecksumCharacterError');
+        expect((error as Error).name).toBe('InvalidCheckSymbolError');
       });
     });
 
     describe('CrockfordBase32Error', () => {
       it.each`
-        description                     | run                                                        | errorClass
-        ${'invalid character'}          | ${() => CrockfordBase32.decode('T&ZQ')}                    | ${InvalidCharacterError}
-        ${'invalid checksum character'} | ${() => CrockfordBase32.decode('ZW!', { checksum: true })} | ${InvalidChecksumCharacterError}
-        ${'empty checksummed input'}    | ${() => CrockfordBase32.decode('', { checksum: true })}    | ${InvalidChecksumCharacterError}
-        ${'checksum mismatch'}          | ${() => CrockfordBase32.decode('ZW0', { checksum: true })} | ${InvalidChecksumError}
-        ${'non-canonical input'}        | ${() => CrockfordBase32.decode('ZZ', { strict: true })}    | ${NonCanonicalInputError}
+        description                  | run                                                        | errorClass
+        ${'invalid character'}       | ${() => CrockfordBase32.decode('T&ZQ')}                    | ${InvalidCharacterError}
+        ${'invalid check symbol'}    | ${() => CrockfordBase32.decode('ZW!', { checksum: true })} | ${InvalidCheckSymbolError}
+        ${'empty checksummed input'} | ${() => CrockfordBase32.decode('', { checksum: true })}    | ${InvalidCheckSymbolError}
+        ${'checksum mismatch'}       | ${() => CrockfordBase32.decode('ZW0', { checksum: true })} | ${InvalidChecksumError}
+        ${'non-canonical input'}     | ${() => CrockfordBase32.decode('ZZ', { strict: true })}    | ${NonCanonicalInputError}
       `(
         'is the base class of the $description error',
         ({

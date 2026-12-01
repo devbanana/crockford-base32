@@ -3,7 +3,7 @@ import { Buffer } from 'buffer';
 const characters = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 // Matches any character outside ASCII; see the normalization in decode().
 const nonAscii = /[^\x00-\x7f]/;
-const checksumCharacters = '*~$=U';
+const extraCheckSymbols = '*~$=U';
 
 type VariantWithChecksum =
   | { variant?: 'crockford'; checksum?: boolean }
@@ -48,15 +48,15 @@ export class InvalidCharacterError extends CrockfordBase32Error {
   }
 }
 
-export class InvalidChecksumCharacterError extends CrockfordBase32Error {
+export class InvalidCheckSymbolError extends CrockfordBase32Error {
   /**
    * @param message Human-readable description.
-   * @param character The rejected check character, reported whole, or null
+   * @param character The rejected check symbol, reported whole, or null
    *   when the input had none.
    */
   constructor(message: string, readonly character: string | null = null) {
     super(message);
-    this.name = 'InvalidChecksumCharacterError';
+    this.name = 'InvalidCheckSymbolError';
   }
 }
 
@@ -157,7 +157,7 @@ export class CrockfordBase32 {
       acc = (acc * 256 + byte) % 37;
     }
 
-    return (characters + checksumCharacters).charAt(acc);
+    return (characters + extraCheckSymbols).charAt(acc);
   }
 
   static decode(input: string, options: DecodeAsNumberOptions): bigint;
@@ -205,13 +205,13 @@ export class CrockfordBase32 {
     let dataLength = normalized.length;
     if (checksum) {
       if (dataLength === 0) {
-        throw new InvalidChecksumCharacterError(
+        throw new InvalidCheckSymbolError(
           'Cannot validate checksum: input is empty',
         );
       }
 
       const last = normalized.charAt(dataLength - 1);
-      if ((characters + checksumCharacters).indexOf(last) === -1) {
+      if ((characters + extraCheckSymbols).indexOf(last) === -1) {
         // Report the whole character as typed: an astral character whose
         // halves are adjacent in the original input, never two halves that
         // only met when a hyphen was removed.
@@ -222,8 +222,8 @@ export class CrockfordBase32 {
             ? index - 1
             : index;
         const character = original.slice(start, index + 1);
-        throw new InvalidChecksumCharacterError(
-          `Invalid checksum character: ${character}`,
+        throw new InvalidCheckSymbolError(
+          `Invalid check symbol: ${character}`,
           character,
         );
       }

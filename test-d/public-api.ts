@@ -3,7 +3,7 @@ import {
   CrockfordBase32,
   CrockfordBase32Error,
   InvalidCharacterError,
-  InvalidChecksumCharacterError,
+  InvalidCheckSymbolError,
   InvalidChecksumError,
   NonCanonicalInputError,
 } from '..';
@@ -343,8 +343,8 @@ CrockfordBase32.canonicalize('7Z', { variant: 'ulid' });
 // @ts-expect-error canonicalize does not take asNumber.
 CrockfordBase32.canonicalize('ZW', { asNumber: true });
 
-type ChecksumCharacterErrorIsError = Assert<
-  InvalidChecksumCharacterError extends Error ? true : false
+type CheckSymbolErrorIsError = Assert<
+  InvalidCheckSymbolError extends Error ? true : false
 >;
 type ChecksumErrorIsError = Assert<
   InvalidChecksumError extends Error ? true : false
@@ -359,8 +359,8 @@ type BaseErrorIsError = Assert<
 type InvalidCharacterErrorIsBaseError = Assert<
   InvalidCharacterError extends CrockfordBase32Error ? true : false
 >;
-type ChecksumCharacterErrorIsBaseError = Assert<
-  InvalidChecksumCharacterError extends CrockfordBase32Error ? true : false
+type CheckSymbolErrorIsBaseError = Assert<
+  InvalidCheckSymbolError extends CrockfordBase32Error ? true : false
 >;
 type ChecksumErrorIsBaseError = Assert<
   InvalidChecksumError extends CrockfordBase32Error ? true : false
@@ -381,10 +381,10 @@ invalidCharacterError.character = 'x';
 // @ts-expect-error index is readonly.
 invalidCharacterError.index = 0;
 
-type InvalidChecksumCharacterErrorCharacterIsNullableString = Assert<
-  IsExact<InvalidChecksumCharacterError['character'], string | null>
+type InvalidCheckSymbolErrorCharacterIsNullableString = Assert<
+  IsExact<InvalidCheckSymbolError['character'], string | null>
 >;
 
-declare const invalidChecksumCharacterError: InvalidChecksumCharacterError;
+declare const invalidCheckSymbolError: InvalidCheckSymbolError;
 // @ts-expect-error character is readonly.
-invalidChecksumCharacterError.character = 'x';
+invalidCheckSymbolError.character = 'x';
