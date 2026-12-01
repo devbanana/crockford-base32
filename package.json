@@ -1,12 +1,13 @@
 {
   "name": "crockford-base32",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "An implementation of Douglas Crockford's base 32 encoding algorithm",
   "main": "lib/index.js",
   "types": "./lib/index.d.ts",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "test": "jest",
+    "test:types": "npm run build && tsc -p tsconfig.type-test.json",
     "test:cov": "jest --coverage",
     "lint": "eslint \"src/**/*.ts\" --fix",
     "format": "prettier --write \"src/**/*.ts\""
