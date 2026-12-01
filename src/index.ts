@@ -1,6 +1,8 @@
 import { Buffer } from 'buffer';
 
 const characters = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+// Matches any character outside ASCII; see the normalization in decode().
+const nonAscii = /[^\x00-\x7f]/;
 const checksumCharacters = '*~$=U';
 
 type VariantWithChecksum =
@@ -174,8 +176,14 @@ export class CrockfordBase32 {
     // would pair them. Any surrogate unit is invalid, so the walk stops at
     // the first one and the error is built from `original`.
     const original = input;
-    const normalized = original
-      .replace(/[a-z]/g, letter => letter.toUpperCase())
+    // For all-ASCII input, toUpperCase() touches only a-z, and the native
+    // call is far faster than a regex callback. Anything with non-ASCII
+    // characters takes the slow path so that characters Unicode would
+    // case-fold into the alphabet (ß, ı, ſ) stay as typed and get rejected.
+    const upper = nonAscii.test(original)
+      ? original.replace(/[a-z]+/g, letters => letters.toUpperCase())
+      : original.toUpperCase();
+    const normalized = upper
       .replace(/O/g, '0')
       .replace(/[IL]/g, '1')
       .replace(/-+/g, '');
@@ -287,7 +295,7 @@ export class CrockfordBase32 {
    * Use {@link decode} if you need typed errors.
    */
   static isValid(
-    input: string,
+    input: unknown,
     options?: VariantWithChecksumAndStrict,
   ): boolean {
     if (typeof input !== 'string') {

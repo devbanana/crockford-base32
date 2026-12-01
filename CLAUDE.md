@@ -48,7 +48,7 @@ The implementation lives in `src/index.ts`: a static class `CrockfordBase32` plu
 
 - `encode(input: Uint8Array | number | bigint, options?: { variant?, checksum? }): string` - Encodes to a Base32 string (Buffer is accepted as a Uint8Array subclass)
 - `decode(input: string, options?: { variant?, checksum?, strict?, asNumber? }): Buffer | bigint` - Decodes to a Buffer, or a bigint with `asNumber: true`
-- `isValid(input: string, options?: { variant?, checksum?, strict? }): boolean` - Whether `decode()` would succeed with the same options. Returns `false` for `CrockfordBase32Error`s and non-string input; rethrows anything else (API misuse)
+- `isValid(input: unknown, options?: { variant?, checksum?, strict? }): boolean` - Whether `decode()` would succeed with the same options. Returns `false` for `CrockfordBase32Error`s and non-string input; rethrows anything else (API misuse)
 - `canonicalize(input: string, options?: { checksum?, strict? }): string` - `encode(decode(input))`: the canonical string for the decoded bytes. Crockford-only; `ulid` is a type error and throws
 
 Options:

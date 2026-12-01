@@ -266,6 +266,19 @@ const validCrockford = CrockfordBase32.isValid('ZW~', {
 });
 const validUlid = CrockfordBase32.isValid('7Z', { variant: 'ulid' });
 
+// isValid() accepts untrusted input of any type, not just strings.
+declare const untrusted: unknown;
+const validUnknown = CrockfordBase32.isValid(untrusted);
+const validUndefined = CrockfordBase32.isValid(undefined);
+const validNumber = CrockfordBase32.isValid(42, { checksum: true });
+type IsValidUnknownReturnsBoolean = Assert<
+  IsExact<typeof validUnknown, boolean>
+>;
+type IsValidUndefinedReturnsBoolean = Assert<
+  IsExact<typeof validUndefined, boolean>
+>;
+type IsValidNumberReturnsBoolean = Assert<IsExact<typeof validNumber, boolean>>;
+
 type IsValidDefaultReturnsBoolean = Assert<
   IsExact<typeof validDefault, boolean>
 >;
