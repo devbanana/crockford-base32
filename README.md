@@ -116,7 +116,7 @@ CrockfordBase32.decode('ZW~', { checksum: true, asNumber: true }); // 255n
 When decoding checksummed input to catch transcription errors, pass
 `strict: true` as well. Without it, a few single-character typos get past the
 check symbol; see
-[Catching every single-character typo](#catching-every-single-character-typo).
+[Catching every wrong-symbol typo](#catching-every-wrong-symbol-typo).
 
 ### What the check symbol covers
 
@@ -138,7 +138,7 @@ statement of the convention available.
 
 [crockford-davis-draft]: https://datatracker.ietf.org/doc/html/draft-crockford-davis-base32-for-humans-01
 
-### Catching every single-character typo
+### Catching every wrong-symbol typo
 
 Because 37 is prime, changing any one character of an encoded value changes
 `value mod 37`, so the check symbol no longer matches. That holds only while
@@ -273,7 +273,7 @@ CrockfordBase32.isValid('ZZK', { checksum: true, strict: true }); // false
 ```
 
 With `checksum`, strict mode also closes the gap described in
-[Catching every single-character typo](#catching-every-single-character-typo).
+[Catching every wrong-symbol typo](#catching-every-wrong-symbol-typo).
 
 Strict mode applies only to the default `crockford` variant. Passing
 `{ variant: 'ulid', strict: ... }` is rejected at both the type level and
