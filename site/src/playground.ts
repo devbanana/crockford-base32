@@ -1,0 +1,214 @@
+import { Buffer } from 'buffer';
+import {
+  CrockfordBase32,
+  CrockfordBase32Error,
+  InvalidCharacterError,
+} from '../../src/index';
+
+export type PlaygroundState = {
+  mode: 'encode' | 'decode';
+  variant: 'crockford' | 'ulid';
+  format: 'text' | 'hex' | 'number';
+  input: string;
+  checksum: boolean;
+  strict: boolean;
+};
+
+export type RunResult =
+  | { ok: true; mode: 'encode'; output: string }
+  | {
+      ok: true;
+      mode: 'decode';
+      hex: string;
+      text: string | null;
+      number: string;
+      byteLength: number;
+      canonical: string | null;
+    }
+  | {
+      ok: false;
+      name: string | null;
+      message: string;
+      highlight?: { start: number; end: number };
+    };
+
+export const defaultState: PlaygroundState = {
+  mode: 'encode',
+  variant: 'crockford',
+  format: 'text',
+  input: '',
+  checksum: false,
+  strict: false,
+};
+
+// The root tsconfig has no DOM lib; declare just the browser globals used here.
+declare class TextDecoder {
+  constructor(label: string, options: { fatal: boolean });
+  decode(input: Uint8Array): string;
+}
+declare class URLSearchParams {
+  constructor(init: string | Record<string, string>);
+  get(name: string): string | null;
+  set(name: string, value: string): void;
+  toString(): string;
+}
+
+type InputError = { error: string };
+
+// Tab, newline, and carriage return are the only control characters text may hold.
+// eslint-disable-next-line no-control-regex
+const controlCharacters = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+
+function parseInput(
+  state: PlaygroundState,
+): Buffer | bigint | InputError | null {
+  const { format, input } = state;
+
+  if (format === 'text') {
+    return input === '' ? null : Buffer.from(input, 'utf8');
+  }
+
+  if (format === 'number') {
+    const trimmed = input.trim();
+    if (trimmed === '') {
+      return null;
+    }
+    if (!/^\d+$/.test(trimmed)) {
+      return { error: 'Enter a non-negative decimal integer' };
+    }
+    return BigInt(trimmed);
+  }
+
+  const hex = input.replace(/\s+/g, '').replace(/^0x/i, '');
+  if (hex === '') {
+    return null;
+  }
+  if (!/^[0-9a-f]+$/i.test(hex)) {
+    return { error: 'Hex input may only contain 0-9 and a-f' };
+  }
+  if (hex.length % 2 !== 0) {
+    return { error: 'Hex input needs an even number of digits' };
+  }
+  return Buffer.from(hex, 'hex');
+}
+
+function encode(state: PlaygroundState): RunResult | null {
+  const parsed = parseInput(state);
+  if (parsed === null) {
+    return null;
+  }
+  if (typeof parsed === 'object' && 'error' in parsed) {
+    return { ok: false, name: null, message: parsed.error };
+  }
+
+  const output =
+    state.variant === 'ulid'
+      ? CrockfordBase32.encode(parsed, { variant: 'ulid' })
+      : CrockfordBase32.encode(parsed, { checksum: state.checksum });
+  return { ok: true, mode: 'encode', output };
+}
+
+function decodeText(bytes: Buffer): string | null {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return controlCharacters.test(text) ? null : text;
+  } catch {
+    return null;
+  }
+}
+
+function decode(state: PlaygroundState): RunResult | null {
+  const { input } = state;
+  if (input === '') {
+    return null;
+  }
+
+  const ulid = state.variant === 'ulid';
+  try {
+    const bytes = ulid
+      ? CrockfordBase32.decode(input, { variant: 'ulid' })
+      : CrockfordBase32.decode(input, {
+          checksum: state.checksum,
+          strict: state.strict,
+        });
+    const hex = bytes.toString('hex');
+    const canonical = ulid
+      ? input
+      : CrockfordBase32.canonicalize(input, {
+          checksum: state.checksum,
+        });
+    return {
+      ok: true,
+      mode: 'decode',
+      hex,
+      text: decodeText(bytes),
+      number: BigInt(`0x0${hex}`).toString(),
+      byteLength: bytes.length,
+      canonical: canonical === input ? null : canonical,
+    };
+  } catch (e) {
+    // decode() and canonicalize() throw only CrockfordBase32Errors here: the
+    // options always match the variant and the input is always a string.
+    const error = e as CrockfordBase32Error;
+    return error instanceof InvalidCharacterError
+      ? {
+          ok: false,
+          name: error.name,
+          message: error.message,
+          highlight: {
+            start: error.index,
+            end: error.index + error.character.length,
+          },
+        }
+      : { ok: false, name: error.name, message: error.message };
+  }
+}
+
+/** Runs the playground, or returns null while there is nothing to process. */
+export function run(state: PlaygroundState): RunResult | null {
+  return state.mode === 'encode' ? encode(state) : decode(state);
+}
+
+export function toHash(state: PlaygroundState): string {
+  const params = new URLSearchParams({
+    mode: state.mode,
+    variant: state.variant,
+    format: state.format,
+    input: state.input,
+  });
+  if (state.checksum) {
+    params.set('checksum', '1');
+  }
+  if (state.strict) {
+    params.set('strict', '1');
+  }
+  return params.toString();
+}
+
+function choice<T extends string>(
+  value: string | null,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  return allowed.find(option => option === value) ?? fallback;
+}
+
+export function fromHash(hash: string): PlaygroundState {
+  const params = new URLSearchParams(hash.replace(/^#/, ''));
+  return {
+    mode: choice(params.get('mode'), ['encode', 'decode'], defaultState.mode),
+    variant: choice(
+      params.get('variant'),
+      ['crockford', 'ulid'],
+      defaultState.variant,
+    ),
+    format: choice(
+      params.get('format'),
+      ['text', 'hex', 'number'],
+      defaultState.format,
+    ),
+    input: params.get('input') ?? defaultState.input,
+    checksum: params.get('checksum') === '1',
+    strict: params.get('strict') === '1',
+  };
+}

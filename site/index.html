@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Crockford Base32 playground</title>
+    <meta
+      name="description"
+      content="Encode and decode Crockford Base32 in your browser with the crockford-base32 library."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,600;0,700;1,400&display=swap"
+    />
+    <style>
+      :root {
+        --paper: #f5f7fa;
+        --surface: #ffffff;
+        --ink: #16243a;
+        --muted: #56667d;
+        --rule: #d3dae4;
+        --marker: #ffe066;
+        --marker-ink: #16243a;
+        --error: #b42318;
+        --error-wash: #fdecea;
+        --focus: #2f6fdb;
+        --sans: 'Atkinson Hyperlegible Next', system-ui, sans-serif;
+        --mono: 'Atkinson Hyperlegible Mono', ui-monospace, monospace;
+        color-scheme: light;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --paper: #101826;
+          --surface: #172133;
+          --ink: #e8edf5;
+          --muted: #9aa8bc;
+          --rule: #2b3a52;
+          --marker: #e9c53d;
+          --marker-ink: #101826;
+          --error: #ff8f80;
+          --error-wash: #3a1f22;
+          --focus: #7aa7ff;
+          color-scheme: dark;
+        }
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 1.0625rem/1.55 var(--sans);
+      }
+      main {
+        max-width: 44rem;
+        margin: 0 auto;
+        padding: 3.5rem 1rem 4rem;
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 0.18em;
+      }
+      :focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+      code,
+      .mono {
+        font-family: var(--mono);
+      }
+
+      h1 {
+        margin: 0 0 0.75rem;
+        font-size: clamp(2rem, 6vw, 2.75rem);
+        line-height: 1.1;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+      .intro {
+        margin: 0 0 0.5rem;
+        max-width: 36rem;
+        color: var(--muted);
+      }
+      .install {
+        margin: 0 0 2.5rem;
+        color: var(--muted);
+        font-size: 0.9375rem;
+      }
+      .install code {
+        color: var(--ink);
+      }
+
+      /* The alphabet */
+      .alphabet {
+        margin: 2.5rem 0 0;
+      }
+      .cells {
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        gap: 4px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .cell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 0.35rem 0 0.3rem;
+        border: 1px solid var(--rule);
+        border-radius: 4px;
+        background: var(--surface);
+        transition: background-color 120ms ease, border-color 120ms ease;
+      }
+      .cell .glyph {
+        font: 600 1.375rem/1.2 var(--mono);
+      }
+      .cell .value {
+        font: 400 0.75rem/1.2 var(--mono);
+        color: var(--muted);
+      }
+      .cell.excluded {
+        background: transparent;
+        border-style: dashed;
+      }
+      .cell.excluded .glyph {
+        color: var(--muted);
+        text-decoration: line-through 2px;
+      }
+      .cell.lit {
+        background: var(--marker);
+        border-color: var(--marker);
+        color: var(--marker-ink);
+      }
+      .cell.lit .value,
+      .cell.lit.excluded .glyph {
+        color: var(--marker-ink);
+      }
+      .check-cells {
+        margin-top: 4px;
+      }
+      .alphabet-note {
+        margin: 0.6rem 0 0;
+        font-size: 0.875rem;
+        color: var(--muted);
+      }
+
+      /* Controls */
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1rem 1.5rem;
+        align-items: flex-end;
+        margin: 0 0 1.25rem;
+      }
+      fieldset {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        min-width: 0;
+      }
+      legend,
+      .label {
+        display: block;
+        padding: 0;
+        margin: 0 0 0.35rem;
+        font-size: 0.875rem;
+        font-weight: 600;
+      }
+      .segmented {
+        display: inline-flex;
+        border: 1px solid var(--rule);
+        border-radius: 6px;
+        background: var(--surface);
+        padding: 2px;
+      }
+      .segmented label {
+        position: relative;
+      }
+      .segmented input {
+        position: absolute;
+        opacity: 0;
+        inset: 0;
+        margin: 0;
+        cursor: pointer;
+      }
+      .segmented span {
+        display: block;
+        padding: 0.3rem 0.85rem;
+        border-radius: 4px;
+        font-size: 0.9375rem;
+        color: var(--muted);
+      }
+      .segmented input:checked + span {
+        background: var(--ink);
+        color: var(--paper);
+      }
+      .segmented input:focus-visible + span {
+        outline: 2px solid var(--focus);
+        outline-offset: 1px;
+      }
+      .mode .segmented span {
+        padding: 0.45rem 1.25rem;
+        font-size: 1.0625rem;
+        font-weight: 600;
+      }
+
+      .switches {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 1.25rem;
+        padding-bottom: 0.35rem;
+      }
+      .switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        cursor: pointer;
+      }
+      .switch input {
+        appearance: none;
+        position: relative;
+        width: 2.25rem;
+        height: 1.25rem;
+        margin: 0;
+        border-radius: 999px;
+        background: var(--rule);
+        cursor: pointer;
+        transition: background-color 120ms ease;
+      }
+      .switch input::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: calc(1.25rem - 4px);
+        height: calc(1.25rem - 4px);
+        border-radius: 50%;
+        background: var(--surface);
+        transition: transform 120ms ease;
+      }
+      .switch input:checked {
+        background: var(--ink);
+      }
+      .switch input:checked::after {
+        transform: translateX(1rem);
+      }
+      .switch input:disabled,
+      .switch input:disabled + span {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .hint {
+        margin: -0.5rem 0 1.25rem;
+        font-size: 0.875rem;
+        color: var(--muted);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+      }
+
+      /* Input */
+      textarea {
+        display: block;
+        width: 100%;
+        min-height: 5.5rem;
+        padding: 0.75rem 0.9rem;
+        border: 1px solid var(--rule);
+        border-radius: 6px;
+        background: var(--surface);
+        color: var(--ink);
+        font: 400 1.25rem/1.45 var(--mono);
+        resize: vertical;
+      }
+      textarea:focus-visible {
+        outline-offset: 0;
+        border-color: var(--focus);
+      }
+
+      /* Result */
+      .result {
+        margin-top: 1.5rem;
+        min-height: 6rem;
+      }
+      .empty {
+        margin: 0;
+        color: var(--muted);
+      }
+      .encoded {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.75rem;
+      }
+      .encoded output {
+        flex: 1;
+        min-width: 0;
+        font: 600 clamp(1.5rem, 5vw, 2.25rem) / 1.25 var(--mono);
+        letter-spacing: 0.04em;
+        overflow-wrap: anywhere;
+      }
+      button {
+        flex: none;
+        padding: 0.35rem 0.8rem;
+        border: 1px solid var(--rule);
+        border-radius: 6px;
+        background: var(--surface);
+        color: var(--ink);
+        font: 600 0.875rem/1.4 var(--sans);
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: var(--muted);
+      }
+      .facts {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: 0.5rem 1.25rem;
+        margin: 0;
+      }
+      .facts dt {
+        font-size: 0.875rem;
+        font-weight: 600;
+        padding-top: 0.2rem;
+      }
+      .facts dd {
+        margin: 0;
+        font-family: var(--mono);
+        font-size: 1.125rem;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+      .facts dd.absent {
+        font-family: var(--sans);
+        font-size: 0.9375rem;
+        color: var(--muted);
+        white-space: normal;
+      }
+      .error {
+        padding: 0.9rem 1rem;
+        border-left: 4px solid var(--error);
+        border-radius: 0 6px 6px 0;
+        background: var(--error-wash);
+      }
+      .error h2 {
+        margin: 0 0 0.25rem;
+        font-size: 1rem;
+        font-family: var(--mono);
+        color: var(--error);
+      }
+      .error p {
+        margin: 0;
+      }
+      .error .echo {
+        margin-top: 0.6rem;
+        font: 400 1.125rem/1.5 var(--mono);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .echo mark {
+        background: var(--error);
+        color: var(--paper);
+        border-radius: 2px;
+        padding: 0 1px;
+      }
+
+      footer {
+        margin-top: 4rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--rule);
+        font-size: 0.875rem;
+        color: var(--muted);
+      }
+
+      @media (max-width: 560px) {
+        main {
+          padding-top: 2rem;
+        }
+        .cells {
+          grid-template-columns: repeat(6, minmax(0, 1fr));
+        }
+        .controls {
+          flex-direction: column;
+          align-items: stretch;
+        }
+        .segmented {
+          display: flex;
+        }
+        .segmented label {
+          flex: 1;
+          text-align: center;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Crockford Base32 playground</h1>
+      <p class="intro">
+        Encode text, bytes, or integers, or decode a string to see what's
+        inside. Everything runs in your browser using the
+        <a href="https://www.npmjs.com/package/crockford-base32"
+          >crockford-base32</a
+        >
+        library.
+      </p>
+      <p class="install">
+        <code>npm install crockford-base32</code> ·
+        <a href="https://github.com/devbanana/crockford-base32"
+          >Source on GitHub</a
+        >
+      </p>
+
+      <form id="form" autocomplete="off" onsubmit="return false">
+        <div class="controls">
+          <fieldset class="mode">
+            <legend class="visually-hidden">Mode</legend>
+            <div class="segmented">
+              <label
+                ><input type="radio" name="mode" value="encode" checked /><span
+                  >Encode</span
+                ></label
+              >
+              <label
+                ><input type="radio" name="mode" value="decode" /><span
+                  >Decode</span
+                ></label
+              >
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Variant</legend>
+            <div class="segmented">
+              <label
+                ><input
+                  type="radio"
+                  name="variant"
+                  value="crockford"
+                  checked
+                /><span>Crockford</span></label
+              >
+              <label
+                ><input type="radio" name="variant" value="ulid" /><span
+                  >ULID</span
+                ></label
+              >
+            </div>
+          </fieldset>
+
+          <fieldset id="format-group">
+            <legend>Input is</legend>
+            <div class="segmented">
+              <label
+                ><input type="radio" name="format" value="text" checked /><span
+                  >Text</span
+                ></label
+              >
+              <label
+                ><input type="radio" name="format" value="hex" /><span
+                  >Hex bytes</span
+                ></label
+              >
+              <label
+                ><input type="radio" name="format" value="number" /><span
+                  >Integer</span
+                ></label
+              >
+            </div>
+          </fieldset>
+
+          <div class="switches">
+            <label class="switch"
+              ><input type="checkbox" name="checksum" role="switch" /><span
+                >Checksum</span
+              ></label
+            >
+            <label class="switch" id="strict-switch"
+              ><input type="checkbox" name="strict" role="switch" /><span
+                >Strict</span
+              ></label
+            >
+          </div>
+        </div>
+        <p class="hint" id="hint"></p>
+
+        <label class="label" for="input" id="input-label">Text to encode</label>
+        <textarea
+          id="input"
+          name="input"
+          rows="2"
+          spellcheck="false"
+          autocapitalize="off"
+          autocorrect="off"
+        ></textarea>
+      </form>
+
+      <section class="result" id="result" aria-live="polite"></section>
+
+      <section class="alphabet" aria-labelledby="alphabet-heading">
+        <h2 id="alphabet-heading" class="label">The alphabet</h2>
+        <ol class="cells" id="cells"></ol>
+        <ol class="cells check-cells" id="check-cells" hidden></ol>
+        <p class="alphabet-note" id="alphabet-note"></p>
+      </section>
+
+      <footer>
+        Based on
+        <a href="https://www.crockford.com/base32.html"
+          >Douglas Crockford's Base 32 spec</a
+        >. MIT licensed.
+      </footer>
+    </main>
+    <script src="playground.js"></script>
+  </body>
+</html>
