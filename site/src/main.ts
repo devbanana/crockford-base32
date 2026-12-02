@@ -100,10 +100,16 @@ function litSymbols(state: PlaygroundState, result: RunResult | null): string {
       ? result.output.slice(0, -1)
       : result.output;
   }
-  const typed = state.input.toUpperCase().replace(/-/g, '');
+  const typed = typedSymbols(state.input);
   return state.checksum && state.variant === 'crockford'
     ? typed.slice(0, -1)
     : typed;
+}
+
+// Decoding ignores case and hyphens, so the grid does too. I, L, and O are
+// kept as typed: their crossed-out cells show what they read as.
+function typedSymbols(input: string): string {
+  return input.toUpperCase().replace(/-/g, '');
 }
 
 function renderAlphabet(
@@ -123,14 +129,15 @@ function renderAlphabet(
     checkSymbol =
       result.mode === 'encode'
         ? result.output.slice(-1)
-        : state.input.slice(-1).toUpperCase();
+        : typedSymbols(state.input).slice(-1);
   }
   for (const cell of Array.from(checkCellsEl.children)) {
     const glyph = cell.querySelector('.glyph')?.textContent;
     cell.classList.toggle('lit', glyph === checkSymbol);
   }
-  // A check symbol in the 0–31 range is an ordinary alphabet symbol.
-  if (checkSymbol !== '' && SYMBOLS.includes(checkSymbol)) {
+  // A check symbol in the 0–31 range is an ordinary alphabet symbol, or one of
+  // the crossed-out aliases for one.
+  if (checkSymbol !== '' && checkSymbol !== 'U') {
     cellFor.get(checkSymbol)?.classList.add('lit');
   }
 
@@ -172,6 +179,9 @@ async function copyText(text: string): Promise<void> {
     await navigator.clipboard.writeText(text);
     return;
   }
+  // Selecting the scratch textarea moves focus; put it back afterwards, or
+  // keyboard users are left at the end of the page.
+  const previous = document.activeElement as HTMLElement | null;
   const scratch = el('textarea', { value: text, readOnly: true });
   scratch.style.position = 'fixed';
   scratch.style.opacity = '0';
@@ -179,6 +189,7 @@ async function copyText(text: string): Promise<void> {
   scratch.select();
   const copied = document.execCommand('copy');
   scratch.remove();
+  previous?.focus();
   if (!copied) throw new Error('Copy was refused');
 }
 
@@ -331,19 +342,28 @@ function update(): void {
 
 const defaultHash = toHash(fromHash('')).replace(/^#/, '');
 
+function utf8Hex(text: string): string {
+  return Array.from(new TextEncoder().encode(text), byte =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
 // Switching mode carries a successful result across, so a round trip is one click.
 function onModeChange(previous: PlaygroundState): void {
   const result = lastResult;
   if (result?.ok && result.mode === 'encode') {
     inputEl.value = result.output;
   } else if (result?.ok && result.mode === 'decode') {
+    // The textarea turns CR and CRLF into LF, and TextDecoder drops a leading
+    // BOM, so the text shown may not re-encode to the same bytes. Use it only
+    // when it does; hex always round-trips.
+    let format: 'text' | 'hex' = 'hex';
     if (result.text !== null && result.text !== '') {
-      for (const r of radios('format')) r.checked = r.value === 'text';
       inputEl.value = result.text;
-    } else {
-      for (const r of radios('format')) r.checked = r.value === 'hex';
-      inputEl.value = result.hex;
+      if (utf8Hex(inputEl.value) === result.hex) format = 'text';
     }
+    if (format === 'hex') inputEl.value = result.hex;
+    for (const r of radios('format')) r.checked = r.value === format;
   } else if (previous.input !== '') {
     inputEl.value = '';
   }
