@@ -1,8 +1,18 @@
 import {
+  BitPart,
+  byteCaption,
+  DataSymbol,
+  describeSymbol,
+  ExplainedSymbol,
+  hexOf,
+} from './describe';
+import { explain, Explanation } from './explain';
+import {
   fromHash,
   PlaygroundState,
   run,
   RunResult,
+  snippet,
   toHash,
 } from './playground';
 
@@ -21,6 +31,18 @@ const strictSwitch = document.getElementById('strict-switch') as HTMLElement;
 const cellsEl = document.getElementById('cells') as HTMLOListElement;
 const checkCellsEl = document.getElementById('check-cells') as HTMLOListElement;
 const alphabetNote = document.getElementById('alphabet-note') as HTMLElement;
+const explainerEl = document.getElementById('explainer') as HTMLElement;
+const explainerNote = document.getElementById('explainer-note') as HTMLElement;
+const explainerBody = document.getElementById('explainer-body') as HTMLElement;
+const pickerLegend = document.getElementById('picker-legend') as HTMLElement;
+const symbolsEl = document.getElementById('symbols') as HTMLElement;
+const diagramEl = document.getElementById('diagram') as HTMLElement;
+let explanationText = document.getElementById(
+  'explanation-text',
+) as HTMLElement;
+const codeEl = document.getElementById('code') as HTMLElement;
+const snippetEl = document.getElementById('snippet') as HTMLElement;
+const snippetCopy = document.getElementById('snippet-copy') as HTMLElement;
 
 const radios = (name: string) =>
   Array.from(form.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`));
@@ -92,58 +114,281 @@ function buildAlphabet(): void {
   });
 }
 
-function litSymbols(state: PlaygroundState, result: RunResult | null): string {
-  if (!result || !result.ok) return '';
-  if (result.mode === 'encode') {
-    // A trailing check symbol isn't part of the data alphabet.
-    return state.checksum && state.variant === 'crockford'
-      ? result.output.slice(0, -1)
-      : result.output;
-  }
-  const typed = typedSymbols(state.input);
-  return state.checksum && state.variant === 'crockford'
-    ? typed.slice(0, -1)
-    : typed;
-}
-
-// Decoding ignores case and hyphens, so the grid does too. I, L, and O are
-// kept as typed: their crossed-out cells show what they read as.
-function typedSymbols(input: string): string {
-  return input.toUpperCase().replace(/-/g, '');
-}
-
+// Lights the cell for the symbol being explained. Case is ignored, as it is
+// when decoding. I, L, and O are kept as typed: their crossed-out cells show
+// what they read as.
 function renderAlphabet(
   state: PlaygroundState,
-  result: RunResult | null,
+  symbol: ExplainedSymbol | null,
 ): void {
-  const lit = new Set(litSymbols(state, result));
+  const typed = symbol === null ? '' : symbol.typed.toUpperCase();
   for (const [ch, cell] of cellFor) {
     // U is never valid data, so it only lights as a check symbol.
-    cell.classList.toggle('lit', lit.has(ch) && ch !== 'U');
+    cell.classList.toggle('lit', ch === typed && ch !== 'U');
   }
 
   const checksum = state.checksum && state.variant === 'crockford';
   checkCellsEl.hidden = !checksum;
-  let checkSymbol = '';
-  if (checksum && result?.ok) {
-    checkSymbol =
-      result.mode === 'encode'
-        ? result.output.slice(-1)
-        : typedSymbols(state.input).slice(-1);
-  }
   for (const cell of Array.from(checkCellsEl.children)) {
     const glyph = cell.querySelector('.glyph')?.textContent;
-    cell.classList.toggle('lit', glyph === checkSymbol);
-  }
-  // A check symbol in the 0–31 range is an ordinary alphabet symbol, or one of
-  // the crossed-out aliases for one.
-  if (checkSymbol !== '' && checkSymbol !== 'U') {
-    cellFor.get(checkSymbol)?.classList.add('lit');
+    cell.classList.toggle('lit', symbol?.kind === 'check' && glyph === typed);
   }
 
   alphabetNote.textContent = checksum
     ? 'A check symbol (the value mod 37) is added at the end. It can be any symbol above, or one of * ~ $ = U for 32–36.'
     : 'Decoding ignores case and hyphens, and reads I and L as 1 and O as 0. U is never used.';
+}
+
+// ---- Symbol by symbol -------------------------------------------------
+
+// Past this many symbols nobody steps through one at a time, and building a
+// control for each would only slow typing down.
+const MAX_EXPLAINED = 1024;
+
+let explanation: Explanation | null = null;
+let selected = 0;
+let explainerKey = '';
+
+function bitCells(bits: string, className: (index: number) => string) {
+  return bits
+    .split('')
+    .map((bit, i) => el('span', { className: className(i) }, bit));
+}
+
+function byteBox(index: number, part: BitPart & { kind: 'byte' }): HTMLElement {
+  const byte = (explanation as Explanation).bytes[index];
+  const caption = byteCaption(byte);
+  const end = part.start + part.bits.length;
+  const label = el('div', { className: 'byte-label' }, `byte ${index + 1}`);
+  if (caption !== null) label.append(' · ', el('b', {}, caption));
+  return el(
+    'div',
+    { className: 'byte' },
+    label,
+    el(
+      'div',
+      { className: 'bits' },
+      ...bitCells(byte.value.toString(2).padStart(8, '0'), i =>
+        i >= part.start && i < end ? 'bit used' : 'bit',
+      ),
+    ),
+    el('div', { className: 'byte-hex' }, hexOf(byte.value)),
+  );
+}
+
+function paddingBox(bits: string, fate: string): HTMLElement {
+  return el(
+    'div',
+    { className: 'byte' },
+    el('div', { className: 'byte-label' }, 'padding'),
+    el('div', { className: 'bits' }, ...bitCells(bits, () => 'bit pad')),
+    el('div', { className: 'byte-hex' }, fate),
+  );
+}
+
+function step(text: string): HTMLElement {
+  return el('span', { className: 'step' }, text);
+}
+
+function dataDiagram(symbol: DataSymbol, mode: 'encode' | 'decode'): Node[] {
+  const bytes = el(
+    'div',
+    { className: 'bytes' },
+    ...symbol.parts.map(part =>
+      part.kind === 'byte'
+        ? byteBox(part.index, part)
+        : paddingBox(part.bits, mode === 'encode' ? 'added' : 'dropped'),
+    ),
+  );
+  // The symbol's own five bits, with any padding among them marked.
+  const padded = symbol.parts.flatMap(part =>
+    part.bits.split('').map(() => part.kind === 'padding'),
+  );
+  const group = el(
+    'div',
+    { className: 'bits' },
+    ...bitCells(symbol.bits, i => (padded[i] ? 'bit pad' : 'bit used')),
+  );
+  const number = el('span', { className: 'number' }, String(symbol.value));
+  const glyph = el('span', { className: 'glyph' }, symbol.typed);
+  const arrow = el('div', { className: 'flow' }, '↓');
+  return mode === 'encode'
+    ? [
+        bytes,
+        arrow,
+        el(
+          'div',
+          { className: 'group' },
+          group,
+          step('='),
+          number,
+          step('→'),
+          glyph,
+        ),
+      ]
+    : [
+        el(
+          'div',
+          { className: 'group' },
+          glyph,
+          step('→'),
+          number,
+          step('='),
+          group,
+        ),
+        arrow,
+        bytes,
+      ];
+}
+
+function checkDiagram(symbol: ExplainedSymbol, byteCount: number): Node[] {
+  const bytes = byteCount === 1 ? '1 byte' : `${byteCount} bytes`;
+  return [
+    el(
+      'div',
+      { className: 'group' },
+      step(`${bytes} as one number`),
+      step('mod 37 ='),
+      el('span', { className: 'number' }, String(symbol.value)),
+      step('→'),
+      el('span', { className: 'glyph' }, symbol.typed),
+    ),
+  ];
+}
+
+// `announce` is for a selection the reader made: it changes the text inside
+// the live region so a screen reader speaks it. A re-render caused by typing
+// swaps in a fresh region instead, which stays quiet and leaves the result
+// as the only thing announced.
+function showSymbol(state: PlaygroundState, announce: boolean): void {
+  if (explanation === null || explanation.symbols.length === 0) {
+    renderAlphabet(state, null);
+    return;
+  }
+  const symbol = explanation.symbols[selected];
+  diagramEl.replaceChildren(
+    ...(symbol.kind === 'check'
+      ? checkDiagram(symbol, explanation.bytes.length)
+      : dataDiagram(symbol, state.mode)),
+  );
+
+  const text = describeSymbol(explanation, selected, state.mode);
+  if (announce) {
+    explanationText.textContent = text;
+  } else {
+    const fresh = el('p', { className: 'explanation-text', textContent: text });
+    fresh.setAttribute('aria-live', 'polite');
+    explanationText.replaceWith(fresh);
+    explanationText = fresh;
+  }
+  renderAlphabet(state, symbol);
+}
+
+function symbolPicker(state: PlaygroundState, symbols: ExplainedSymbol[]) {
+  const nodes: Node[] = [];
+  let next = 0;
+  symbols.forEach((symbol, i) => {
+    // Decode input can hold hyphens, which sit between symbols unselectable.
+    if (state.mode === 'decode') {
+      for (; next < symbol.position; next++) {
+        const gap = el(
+          'span',
+          { className: 'sym-gap' },
+          state.input.charAt(next),
+        );
+        gap.setAttribute('aria-hidden', 'true');
+        nodes.push(gap);
+      }
+      next = symbol.position + 1;
+    }
+    const radio = el('input', {
+      type: 'radio',
+      name: 'explained-symbol',
+      value: String(i),
+      checked: i === selected,
+    });
+    if (symbol.kind === 'check') {
+      radio.setAttribute('aria-label', `${symbol.typed}, check symbol`);
+    }
+    nodes.push(
+      el(
+        'label',
+        { className: symbol.kind === 'check' ? 'sym check' : 'sym' },
+        radio,
+        el('span', {}, symbol.typed),
+      ),
+    );
+  });
+  return nodes;
+}
+
+function renderExplainer(
+  state: PlaygroundState,
+  result: RunResult | null,
+): void {
+  const ok = result?.ok === true;
+  const key = JSON.stringify([
+    state.mode,
+    state.variant,
+    state.format,
+    state.checksum,
+    state.input,
+    ok,
+  ]);
+  if (key === explainerKey) return;
+  explainerKey = key;
+
+  // Decode input is at least as long as its symbols, so this never
+  // undercounts.
+  const size = !result?.ok
+    ? 0
+    : result.mode === 'encode'
+    ? result.output.length
+    : state.input.length;
+  const tooLong = size > MAX_EXPLAINED;
+  explanation = ok && !tooLong ? explain(state) : null;
+  const count = explanation === null ? 0 : explanation.symbols.length;
+
+  explainerEl.hidden = !ok || (!tooLong && count === 0);
+  explainerNote.hidden = !tooLong;
+  explainerBody.hidden = count === 0;
+  if (explanation === null || count === 0) {
+    symbolsEl.replaceChildren();
+    showSymbol(state, false);
+    return;
+  }
+
+  selected = Math.min(selected, count - 1);
+  pickerLegend.textContent =
+    state.mode === 'encode'
+      ? 'Pick a symbol to see which bits made it.'
+      : 'Pick a symbol to see where its bits go.';
+  symbolsEl.replaceChildren(...symbolPicker(state, explanation.symbols));
+  showSymbol(state, false);
+}
+
+// ---- Code -------------------------------------------------------------
+
+const IMPORT_LINE = "import { CrockfordBase32 } from 'crockford-base32';";
+let snippetKey: string | null = '';
+
+function renderSnippet(state: PlaygroundState): void {
+  const code = snippet(state);
+  if (code === snippetKey) return;
+  snippetKey = code;
+  codeEl.hidden = code === null;
+  if (code === null) return;
+
+  const text = `${IMPORT_LINE}\n\n${code};`;
+  snippetEl.textContent = text;
+  snippetCopy.replaceChildren(copyButton(text));
+  // A long snippet scrolls inside its box, which then has to take focus for
+  // the keyboard to scroll it.
+  if (snippetEl.scrollHeight > snippetEl.clientHeight) {
+    snippetEl.tabIndex = 0;
+  } else {
+    snippetEl.removeAttribute('tabindex');
+  }
 }
 
 // ---- State <-> form ---------------------------------------------------
@@ -332,7 +577,8 @@ function update(): void {
   lastResult = result;
   renderControls(state);
   renderResult(state, result);
-  renderAlphabet(state, result);
+  renderExplainer(state, result);
+  renderSnippet(state);
 
   const hash = toHash(state).replace(/^#/, '');
   const url =
@@ -385,6 +631,21 @@ form.addEventListener('input', event => {
 inputEl.addEventListener('keydown', event => {
   if (event.key === 'Enter' && readForm().mode === 'decode')
     event.preventDefault();
+});
+// The picker's radios sit outside the form, so they don't re-run the encoder.
+symbolsEl.addEventListener('change', event => {
+  selected = Number((event.target as HTMLInputElement).value);
+  showSymbol(readForm(), true);
+});
+// Radios already move with the arrow keys; Home and End reach the ends of a
+// long string.
+symbolsEl.addEventListener('keydown', event => {
+  if (event.key !== 'Home' && event.key !== 'End') return;
+  const radios = symbolsEl.querySelectorAll<HTMLInputElement>('input');
+  const target = radios[event.key === 'Home' ? 0 : radios.length - 1];
+  event.preventDefault();
+  target.focus();
+  if (!target.checked) target.click();
 });
 window.addEventListener('hashchange', () => {
   writeForm(fromHash(location.hash));

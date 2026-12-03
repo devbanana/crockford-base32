@@ -43,7 +43,7 @@ export const defaultState: PlaygroundState = {
 
 // The root tsconfig has no DOM lib; declare just the browser globals used here.
 declare class TextDecoder {
-  constructor(label: string, options: { fatal: boolean });
+  constructor(label: string, options: { fatal: boolean; ignoreBOM: boolean });
   decode(input: Uint8Array): string;
 }
 declare class URLSearchParams {
@@ -110,7 +110,10 @@ function encode(state: PlaygroundState): RunResult | null {
 
 function decodeText(bytes: Buffer): string | null {
   try {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const text = new TextDecoder('utf-8', {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(bytes);
     return controlCharacters.test(text) ? null : text;
   } catch {
     return null;
@@ -167,6 +170,69 @@ function decode(state: PlaygroundState): RunResult | null {
 /** Runs the playground, or returns null while there is nothing to process. */
 export function run(state: PlaygroundState): RunResult | null {
   return state.mode === 'encode' ? encode(state) : decode(state);
+}
+
+function quote(text: string): string {
+  const escaped = text.replace(
+    // eslint-disable-next-line no-control-regex
+    /[\\'\u0000-\u001F\u007F\u2028\u2029]/g,
+    character => {
+      switch (character) {
+        case '\\':
+        case "'":
+          return `\\${character}`;
+        case '\n':
+          return '\\n';
+        case '\r':
+          return '\\r';
+        case '\t':
+          return '\\t';
+        default:
+          return `\\u${character
+            .charCodeAt(0)
+            .toString(16)
+            .toUpperCase()
+            .padStart(4, '0')}`;
+      }
+    },
+  );
+  return `'${escaped}'`;
+}
+
+/** The library call that does what the playground is showing, or null. */
+export function snippet(state: PlaygroundState): string | null {
+  const ulid = state.variant === 'ulid';
+  const options: string[] = [];
+  if (ulid) {
+    options.push("variant: 'ulid'");
+  } else {
+    if (state.checksum) options.push('checksum: true');
+    if (state.strict && state.mode === 'decode') options.push('strict: true');
+  }
+  const suffix = options.length > 0 ? `, { ${options.join(', ')} }` : '';
+
+  if (state.mode === 'decode') {
+    return state.input === ''
+      ? null
+      : `CrockfordBase32.decode(${quote(state.input)}${suffix})`;
+  }
+
+  const parsed = parseInput(state);
+  if (parsed === null || (typeof parsed === 'object' && 'error' in parsed)) {
+    return null;
+  }
+  let argument: string;
+  if (typeof parsed === 'bigint') {
+    argument =
+      parsed <= BigInt(Number.MAX_SAFE_INTEGER)
+        ? parsed.toString()
+        : `${parsed.toString()}n`;
+  } else if (state.format === 'hex') {
+    argument = `Buffer.from(${quote(parsed.toString('hex'))}, 'hex')`;
+  } else {
+    argument = `Buffer.from(${quote(state.input)})`;
+  }
+  return `CrockfordBase32.encode(${argument}${suffix})`;
 }
 
 export function toHash(state: PlaygroundState): string {

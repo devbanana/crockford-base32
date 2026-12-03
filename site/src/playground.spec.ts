@@ -1,8 +1,10 @@
+import { CrockfordBase32, CrockfordBase32Error } from '../../src/index';
 import {
   defaultState,
   fromHash,
   PlaygroundState,
   run,
+  snippet,
   toHash,
 } from './playground';
 
@@ -332,5 +334,188 @@ describe('URL hash state', () => {
     expect(fromHash('#mode=sideways&variant=rot13&format=octal')).toEqual(
       defaultState,
     );
+  });
+});
+
+describe('snippet', () => {
+  it.each<[string, Partial<PlaygroundState>, string]>([
+    [
+      'text as a UTF-8 Buffer',
+      { input: 'Hello' },
+      "CrockfordBase32.encode(Buffer.from('Hello'))",
+    ],
+    [
+      'text made only of whitespace',
+      { input: ' ' },
+      "CrockfordBase32.encode(Buffer.from(' '))",
+    ],
+    [
+      'the checksum option',
+      { input: 'Hello', checksum: true },
+      "CrockfordBase32.encode(Buffer.from('Hello'), { checksum: true })",
+    ],
+    [
+      'the ULID variant',
+      { input: 'Hello', variant: 'ulid' },
+      "CrockfordBase32.encode(Buffer.from('Hello'), { variant: 'ulid' })",
+    ],
+    [
+      'the ULID variant without the options it does not support',
+      { input: 'Hello', variant: 'ulid', checksum: true, strict: true },
+      "CrockfordBase32.encode(Buffer.from('Hello'), { variant: 'ulid' })",
+    ],
+    [
+      'encoding without the strict option, which only decoding has',
+      { input: 'Hello', strict: true },
+      "CrockfordBase32.encode(Buffer.from('Hello'))",
+    ],
+    [
+      'hex as a hex Buffer, tidied up',
+      { format: 'hex', input: ' 0x48 65 6C\n6c 6F ' },
+      "CrockfordBase32.encode(Buffer.from('48656c6c6f', 'hex'))",
+    ],
+    [
+      'a safe integer as a number',
+      { format: 'number', input: ' 9007199254740991 ' },
+      'CrockfordBase32.encode(9007199254740991)',
+    ],
+    [
+      'an integer with leading zeros as its value',
+      { format: 'number', input: '007' },
+      'CrockfordBase32.encode(7)',
+    ],
+    [
+      'an integer beyond the safe range as a bigint',
+      { format: 'number', input: '9007199254740992' },
+      'CrockfordBase32.encode(9007199254740992n)',
+    ],
+    [
+      'an integer with options',
+      { format: 'number', input: '42', checksum: true },
+      'CrockfordBase32.encode(42, { checksum: true })',
+    ],
+    [
+      'decoding, with the input exactly as typed',
+      { mode: 'decode', input: '91jp-RV3F' },
+      "CrockfordBase32.decode('91jp-RV3F')",
+    ],
+    [
+      'decoding with checksum and strict',
+      { mode: 'decode', input: '91JPRV3FG', checksum: true, strict: true },
+      "CrockfordBase32.decode('91JPRV3FG', { checksum: true, strict: true })",
+    ],
+    [
+      'decoding with strict alone',
+      { mode: 'decode', input: '91JPRV3F', strict: true },
+      "CrockfordBase32.decode('91JPRV3F', { strict: true })",
+    ],
+    [
+      'decoding with the ULID variant',
+      {
+        mode: 'decode',
+        input: '91JPRV3F',
+        variant: 'ulid',
+        checksum: true,
+        strict: true,
+      },
+      "CrockfordBase32.decode('91JPRV3F', { variant: 'ulid' })",
+    ],
+    [
+      'decoding input that will throw',
+      { mode: 'decode', input: 'not base32!' },
+      "CrockfordBase32.decode('not base32!')",
+    ],
+    [
+      'quotes and backslashes, escaped',
+      { input: 'it\'s a \\ "test"' },
+      "CrockfordBase32.encode(Buffer.from('it\\'s a \\\\ \"test\"'))",
+    ],
+    [
+      'line breaks and tabs, escaped',
+      { input: 'a\nb\r\tc' },
+      "CrockfordBase32.encode(Buffer.from('a\\nb\\r\\tc'))",
+    ],
+  ])('shows %s', (_name, overrides, expected) => {
+    expect(snippet(state(overrides))).toBe(expected);
+  });
+
+  it.each<[string, Partial<PlaygroundState>]>([
+    ['empty text', { input: '' }],
+    ['empty decode input', { mode: 'decode', input: '' }],
+    ['hex that is only whitespace', { format: 'hex', input: ' ' }],
+    ['invalid hex', { format: 'hex', input: 'abc' }],
+    ['an invalid number', { format: 'number', input: '1.5' }],
+  ])('returns null for %s', (_name, overrides) => {
+    expect(snippet(state(overrides))).toBeNull();
+  });
+
+  // The snippet is only worth copying if running it gives what the page shows.
+  describe('when run', () => {
+    const evaluate = (code: string): unknown =>
+      // eslint-disable-next-line @typescript-eslint/no-implied-eval, @typescript-eslint/no-unsafe-call
+      new Function('CrockfordBase32', 'Buffer', `return ${code};`)(
+        CrockfordBase32,
+        Buffer,
+      );
+
+    const awkwardText = [
+      'Hello',
+      "it's",
+      'back\\slash',
+      '"double"',
+      '`${template}`',
+      'line\nbreak\r\n\ttab',
+      `separators ${String.fromCharCode(0x2028)} and ${String.fromCharCode(
+        0x2029,
+      )}`,
+      'null \u0000, escape \u001b, delete \u007f',
+      'héllo 😀',
+    ];
+    const encodeOptions: Partial<PlaygroundState>[] = [
+      {},
+      { checksum: true },
+      { variant: 'ulid' },
+    ];
+
+    it.each(awkwardText)('encodes %j to what the playground shows', input => {
+      for (const options of encodeOptions) {
+        const s = state({ input, ...options });
+        const code = snippet(s);
+        expect(code).not.toBeNull();
+        // The snippet stays on one line, whatever the text holds.
+        // eslint-disable-next-line no-control-regex
+        expect(code).not.toMatch(/[\u0000-\u001f\u007f\u2028\u2029]/);
+        expect(run(s)).toMatchObject({ output: evaluate(code as string) });
+      }
+    });
+
+    it.each<Partial<PlaygroundState>>([
+      { format: 'hex', input: '00 00 a9' },
+      { format: 'number', input: '0' },
+      { format: 'number', input: '310939249775', checksum: true },
+      { format: 'number', input: '18446744073709551616', variant: 'ulid' },
+    ])('encodes %j to what the playground shows', overrides => {
+      const s = state(overrides);
+      expect(run(s)).toMatchObject({
+        output: evaluate(snippet(s) as string),
+      });
+    });
+
+    it.each<Partial<PlaygroundState>>([
+      { input: '91jp-RV3F' },
+      { input: '91JPRV3FG', checksum: true, strict: true },
+      { input: '01ARZ3NDEKTSV4RRFFQ69G5FAV', variant: 'ulid' },
+      { input: "o'il" },
+      { input: '85', strict: true },
+    ])('decodes %j to what the playground shows, or throws', overrides => {
+      const s = state({ mode: 'decode', ...overrides });
+      const result = run(s);
+      const code = snippet(s) as string;
+      if (result?.ok && result.mode === 'decode') {
+        expect((evaluate(code) as Buffer).toString('hex')).toBe(result.hex);
+      } else {
+        expect(() => evaluate(code)).toThrow(CrockfordBase32Error);
+      }
+    });
   });
 });
