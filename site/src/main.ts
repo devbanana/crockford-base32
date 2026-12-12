@@ -338,13 +338,13 @@ function renderExplainer(
   if (key === explainerKey) return;
   explainerKey = key;
 
-  // Decode input is at least as long as its symbols, so this never
-  // undercounts.
+  // Count the symbols the picker would show: hyphens in decode input aren't
+  // symbols. Valid input is otherwise one symbol per character.
   const size = !result?.ok
     ? 0
     : result.mode === 'encode'
     ? result.output.length
-    : state.input.length;
+    : state.input.replace(/-/g, '').length;
   const tooLong = size > MAX_EXPLAINED;
   explanation = ok && !tooLong ? explain(state) : null;
   const count = explanation === null ? 0 : explanation.symbols.length;

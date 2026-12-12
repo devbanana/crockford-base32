@@ -264,7 +264,9 @@
       [hidden] {
         display: none !important;
       }
-      .visually-hidden {
+      .visually-hidden,
+      /* Read out as the reader picks a symbol; the diagram shows the same. */
+      .explanation-text {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -526,11 +528,6 @@
         font: 600 1.75rem/1.3 var(--mono);
         text-align: center;
       }
-      .explanation-text {
-        margin: 1rem 0 0;
-        padding-top: 0.85rem;
-        border-top: 1px solid var(--rule);
-      }
 
       /* Code */
       .snippet {
@@ -722,7 +719,7 @@
             <div class="symbols" id="symbols"></div>
           </fieldset>
           <div class="explanation">
-            <div class="diagram" id="diagram" aria-hidden="true"></div>
+            <div class="diagram" id="diagram"></div>
             <p
               class="explanation-text"
               id="explanation-text"
