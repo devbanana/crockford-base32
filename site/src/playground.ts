@@ -255,6 +255,28 @@ function decode(state: PlaygroundState): RunResult | null {
   }
 }
 
+const EXCERPT_CONTEXT = 20;
+
+/**
+ * The part of the input around an error: up to 20 whole characters on each
+ * side, with an ellipsis where text was cut, and the 1-based character position.
+ */
+export function errorExcerpt(
+  input: string,
+  highlight: { start: number; end: number },
+): { before: string; mark: string; after: string; position: number } {
+  const before = Array.from(input.slice(0, highlight.start));
+  const after = Array.from(input.slice(highlight.end));
+  const keptBefore = before.slice(-EXCERPT_CONTEXT).join('');
+  const keptAfter = after.slice(0, EXCERPT_CONTEXT).join('');
+  return {
+    before: before.length > EXCERPT_CONTEXT ? `…${keptBefore}` : keptBefore,
+    mark: input.slice(highlight.start, highlight.end),
+    after: after.length > EXCERPT_CONTEXT ? `${keptAfter}…` : keptAfter,
+    position: before.length + 1,
+  };
+}
+
 /** The file name offered when saving the output. */
 export function downloadName(state: PlaygroundState): string {
   if (state.mode === 'decode') {
@@ -343,7 +365,8 @@ export function toHash(state: PlaygroundState): string {
     mode: state.mode,
     variant: state.variant,
     format: state.format,
-    input: state.format === 'file' ? '' : state.input,
+    input:
+      state.mode === 'encode' && state.format === 'file' ? '' : state.input,
   });
   if (state.checksum) {
     params.set('checksum', '1');
@@ -369,15 +392,23 @@ export function fromHash(hash: string): PlaygroundState {
     ['text', 'hex', 'number', 'file'],
     defaultState.format,
   );
+  const mode = choice(
+    params.get('mode'),
+    ['encode', 'decode'],
+    defaultState.mode,
+  );
   return {
-    mode: choice(params.get('mode'), ['encode', 'decode'], defaultState.mode),
+    mode,
     variant: choice(
       params.get('variant'),
       ['crockford', 'ulid'],
       defaultState.variant,
     ),
     format,
-    input: format === 'file' ? '' : params.get('input') ?? defaultState.input,
+    input:
+      mode === 'encode' && format === 'file'
+        ? ''
+        : params.get('input') ?? defaultState.input,
     file: null,
     checksum: params.get('checksum') === '1',
     strict: params.get('strict') === '1',

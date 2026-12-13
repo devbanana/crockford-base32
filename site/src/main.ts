@@ -15,6 +15,7 @@ import {
   convertFile,
   convertInput,
   downloadName,
+  errorExcerpt,
   fromHash,
   PlaygroundState,
   run,
@@ -427,6 +428,8 @@ function renderExplorer(
     state.format,
     state.checksum,
     state.input,
+    // A new file can encode to a result of the same shape, so name it too.
+    state.format === 'file' ? fileToken : null,
     ok,
   ]);
   if (key === explorerKey) return;
@@ -733,7 +736,9 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
         { className: 'empty' },
         state.mode === 'encode'
           ? state.format === 'file'
-            ? 'Choose a file above to see it encoded.'
+            ? state.file === null
+              ? 'Choose a file above to see it encoded.'
+              : 'This file is empty, so it encodes to an empty string.'
             : 'Type something above to see it encoded.'
           : 'Type or paste a Base32 string above to decode it.',
       ),
@@ -749,14 +754,17 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
       el('p', {}, result.message),
     );
     if (result.highlight) {
-      const { start, end } = result.highlight;
+      // Show only the text around the bad character: long input would
+      // otherwise fill screens with an echo of itself.
+      const excerpt = errorExcerpt(state.input, result.highlight);
       box.append(
+        el('p', {}, `At character ${excerpt.position.toLocaleString()}:`),
         el(
           'p',
           { className: 'echo' },
-          state.input.slice(0, start),
-          el('mark', {}, state.input.slice(start, end)),
-          state.input.slice(end),
+          excerpt.before,
+          el('mark', {}, excerpt.mark),
+          excerpt.after,
         ),
       );
     }

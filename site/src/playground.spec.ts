@@ -4,6 +4,7 @@ import {
   convertInput,
   defaultState,
   downloadName,
+  errorExcerpt,
   fromHash,
   PlaygroundState,
   run,
@@ -601,6 +602,80 @@ describe('convertFile', () => {
   });
 });
 
+describe('errorExcerpt', () => {
+  const at = (start: number, end = start + 1) => ({ start, end });
+
+  it('shows short input whole, with the 1-based position', () => {
+    expect(errorExcerpt('abcUdef', at(3))).toEqual({
+      before: 'abc',
+      mark: 'U',
+      after: 'def',
+      position: 4,
+    });
+  });
+
+  it('keeps 20 characters on each side, marking cuts with an ellipsis', () => {
+    const input = `${'A'.repeat(100)}U${'B'.repeat(100)}`;
+    expect(errorExcerpt(input, at(100))).toEqual({
+      before: `…${'A'.repeat(20)}`,
+      mark: 'U',
+      after: `${'B'.repeat(20)}…`,
+      position: 101,
+    });
+  });
+
+  it('does not mark a cut that did not happen', () => {
+    expect(errorExcerpt(`U${'B'.repeat(100)}`, at(0))).toEqual({
+      before: '',
+      mark: 'U',
+      after: `${'B'.repeat(20)}…`,
+      position: 1,
+    });
+    expect(errorExcerpt(`${'A'.repeat(20)}U${'B'.repeat(20)}`, at(20))).toEqual(
+      {
+        before: 'A'.repeat(20),
+        mark: 'U',
+        after: 'B'.repeat(20),
+        position: 21,
+      },
+    );
+  });
+
+  it('counts and cuts by whole characters, never splitting a surrogate pair', () => {
+    const input = `${'😀'.repeat(30)}U${'😀'.repeat(30)}`;
+    expect(errorExcerpt(input, at(60))).toEqual({
+      before: `…${'😀'.repeat(20)}`,
+      mark: 'U',
+      after: `${'😀'.repeat(20)}…`,
+      position: 31,
+    });
+  });
+
+  it('marks a character made of two code units whole', () => {
+    expect(errorExcerpt('ab😀cd', at(2, 4))).toEqual({
+      before: 'ab',
+      mark: '😀',
+      after: 'cd',
+      position: 3,
+    });
+  });
+
+  it('fits what run() reports for invalid decode input', () => {
+    const input = `${'0'.repeat(50)}-U`;
+    const result = run(state({ mode: 'decode', input }));
+    expect(result).toMatchObject({ ok: false });
+    if (result === null || result.ok || !result.highlight) {
+      throw new Error('Expected a highlighted error');
+    }
+    expect(errorExcerpt(input, result.highlight)).toEqual({
+      before: `…${'0'.repeat(19)}-`,
+      mark: 'U',
+      after: '',
+      position: 52,
+    });
+  });
+});
+
 describe('URL hash state', () => {
   it('round-trips every field', () => {
     const states: PlaygroundState[] = [
@@ -661,6 +736,12 @@ describe('URL hash state', () => {
     expect(fromHash(hash)).toEqual(
       state({ format: 'file', input: '', file: null, checksum: true }),
     );
+  });
+
+  it('keeps decode input while the hidden encode format is File', () => {
+    // Switching from encoding a file to decode leaves File chosen, out of sight.
+    const s = state({ mode: 'decode', format: 'file', input: '91JP-RV3F' });
+    expect(fromHash(toHash(s))).toEqual(s);
   });
 
   it('never restores a file from the hash', () => {
