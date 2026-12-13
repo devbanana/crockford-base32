@@ -12,6 +12,7 @@ import {
   startCursor,
 } from './explorer';
 import {
+  convertInput,
   fromHash,
   PlaygroundState,
   run,
@@ -27,6 +28,7 @@ const EXCLUDED: Record<string, string> = { I: '1', L: '1', O: '0', U: '' };
 
 const form = document.getElementById('form') as HTMLFormElement;
 const inputEl = document.getElementById('input') as HTMLTextAreaElement;
+const clearEl = document.getElementById('clear') as HTMLButtonElement;
 const inputLabel = document.getElementById('input-label') as HTMLLabelElement;
 const resultEl = document.getElementById('result') as HTMLElement;
 const hintEl = document.getElementById('hint') as HTMLElement;
@@ -712,6 +714,7 @@ function update(): void {
   renderResult(state, result);
   renderExplorer(state, result);
   renderSnippet(state);
+  clearEl.hidden = state.input === '';
 
   const hash = toHash(state).replace(/^#/, '');
   const url =
@@ -741,7 +744,8 @@ function onModeChange(previous: PlaygroundState): void {
       inputEl.value = result.text;
       if (utf8Hex(inputEl.value) === result.hex) format = 'text';
     }
-    if (format === 'hex') inputEl.value = result.hex;
+    if (format === 'hex')
+      inputEl.value = result.hex.replace(/(..)(?!$)/g, '$1 ');
     for (const r of radios('format')) r.checked = r.value === format;
   } else if (previous.input !== '') {
     inputEl.value = '';
@@ -757,8 +761,26 @@ let current = readForm();
 form.addEventListener('input', event => {
   const target = event.target as HTMLInputElement;
   if (target.name === 'mode') onModeChange(current);
+  // Switching format keeps the same bytes when the new format can show them.
+  if (target.name === 'format')
+    inputEl.value = convertInput(
+      current.input,
+      current.format,
+      readForm().format,
+    );
   current = readForm();
   update();
+});
+// Deleting through the editing commands keeps the cleared text on the undo
+// stack, so Command-Z brings it back. The input event it fires runs update().
+clearEl.addEventListener('click', () => {
+  inputEl.focus();
+  inputEl.select();
+  if (!document.execCommand('delete')) {
+    inputEl.value = '';
+    current = readForm();
+    update();
+  }
 });
 // Base32 strings are one line; Enter shouldn't add a character that can't decode.
 inputEl.addEventListener('keydown', event => {

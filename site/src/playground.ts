@@ -92,6 +92,44 @@ function parseInput(
   return Buffer.from(hex, 'hex');
 }
 
+/**
+ * Rewrites the input in another format so the encoded output stays the same.
+ * Returns '' when the bytes cannot be shown exactly in the new format.
+ */
+export function convertInput(
+  input: string,
+  from: PlaygroundState['format'],
+  to: PlaygroundState['format'],
+): string {
+  if (from === to) {
+    return input;
+  }
+
+  const parsed = parseInput({ ...defaultState, format: from, input });
+  if (parsed === null || (typeof parsed === 'object' && 'error' in parsed)) {
+    return '';
+  }
+  let bytes: Buffer;
+  if (typeof parsed === 'bigint') {
+    const hex = parsed.toString(16);
+    bytes = Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, 'hex');
+  } else {
+    bytes = parsed;
+  }
+
+  if (to === 'hex') {
+    return (bytes.toString('hex').toUpperCase().match(/../g) ?? []).join(' ');
+  }
+  if (to === 'number') {
+    // A leading zero byte would be lost, changing the encoded output.
+    return bytes.length > 1 && bytes[0] === 0
+      ? ''
+      : BigInt(`0x${bytes.toString('hex')}`).toString();
+  }
+  const text = decodeText(bytes);
+  return text === null || text.includes('\r') ? '' : text;
+}
+
 function encode(state: PlaygroundState): RunResult | null {
   const parsed = parseInput(state);
   if (parsed === null) {

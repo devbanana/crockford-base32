@@ -296,6 +296,13 @@
         outline-offset: 0;
         border-color: var(--focus);
       }
+      /* Holds its height while the button hides, so the page doesn't jump. */
+      .input-actions {
+        display: flex;
+        justify-content: flex-end;
+        min-height: 2.25rem;
+        margin-top: 0.5rem;
+      }
 
       /* Result */
       .result {
@@ -691,6 +698,9 @@
           autocapitalize="off"
           autocorrect="off"
         ></textarea>
+        <div class="input-actions">
+          <button type="button" id="clear" hidden>Clear input</button>
+        </div>
       </form>
 
       <section class="result" id="result" aria-live="polite"></section>

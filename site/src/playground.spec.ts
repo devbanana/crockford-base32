@@ -1,5 +1,6 @@
 import { CrockfordBase32, CrockfordBase32Error } from '../../src/index';
 import {
+  convertInput,
   defaultState,
   fromHash,
   PlaygroundState,
@@ -281,6 +282,91 @@ describe('run', () => {
         message: 'Non-canonical input: padding bits are not zero',
       });
     });
+  });
+});
+
+describe('convertInput', () => {
+  type Format = PlaygroundState['format'];
+
+  describe('converts when the encoded output would stay the same', () => {
+    it.each<[Format, string, Format, string]>([
+      ['text', 'Hello', 'hex', '48 65 6C 6C 6F'],
+      ['text', 'Hello', 'number', '310939249775'],
+      ['hex', '48 65 6C 6C 6F', 'text', 'Hello'],
+      ['hex', '48656c6c6f', 'number', '310939249775'],
+      ['number', '310939249775', 'hex', '48 65 6C 6C 6F'],
+      ['number', '310939249775', 'text', 'Hello'],
+      ['text', 'é', 'hex', 'C3 A9'],
+      ['text', '😀', 'hex', 'F0 9F 98 80'],
+      ['hex', 'F0 9F 98 80', 'text', '😀'],
+      ['text', 'a\tb\nc', 'hex', '61 09 62 0A 63'],
+      ['hex', '61 09 62 0A 63', 'text', 'a\tb\nc'],
+      ['number', '255', 'hex', 'FF'],
+      ['number', '256', 'hex', '01 00'],
+      ['number', '0', 'hex', '00'],
+      ['hex', '00', 'number', '0'],
+      ['hex', '01 00', 'number', '256'],
+    ])('%s %j → %s %j', (from, input, to, expected) => {
+      expect(convertInput(input, from, to)).toBe(expected);
+    });
+
+    it('tidies the source before converting', () => {
+      expect(convertInput(' 0x48 65\n6C ', 'hex', 'text')).toBe('Hel');
+      expect(convertInput(' 0x48 65\n6C ', 'hex', 'number')).toBe('4744556');
+      expect(convertInput(' 42 ', 'number', 'hex')).toBe('2A');
+      expect(convertInput('007', 'number', 'hex')).toBe('07');
+    });
+  });
+
+  describe('clears when it cannot show the same bytes', () => {
+    it.each<[string, string, Format, Format]>([
+      ['hex that is not UTF-8', 'FF FF', 'hex', 'text'],
+      ['hex with control characters', '00', 'hex', 'text'],
+      ['hex with a carriage return', '61 0D 62', 'hex', 'text'],
+      ['numbers whose bytes are not printable', '1', 'number', 'text'],
+      ['hex with a leading zero byte', '00 00 A9', 'hex', 'number'],
+      ['text with a leading zero byte', '\u0000a', 'text', 'number'],
+      ['invalid hex', 'abc', 'hex', 'text'],
+      ['non-hex characters', 'zz', 'hex', 'number'],
+      ['an invalid number', '-5', 'number', 'hex'],
+      ['a number with a decimal point', '1.5', 'number', 'text'],
+    ])('%s', (_, input, from, to) => {
+      expect(convertInput(input, from, to)).toBe('');
+    });
+  });
+
+  it('round-trips text that keeps a byte order mark', () => {
+    expect(convertInput('﻿hi', 'text', 'hex')).toBe('EF BB BF 68 69');
+    expect(convertInput('EF BB BF 68 69', 'hex', 'text')).toBe('﻿hi');
+  });
+
+  it('returns empty input as empty', () => {
+    expect(convertInput('', 'text', 'hex')).toBe('');
+    expect(convertInput('   ', 'hex', 'number')).toBe('');
+    expect(convertInput('0x', 'hex', 'text')).toBe('');
+  });
+
+  it('leaves the input untouched when the format does not change', () => {
+    expect(convertInput(' 0x48 65 ', 'hex', 'hex')).toBe(' 0x48 65 ');
+    expect(convertInput('abc', 'hex', 'hex')).toBe('abc');
+    expect(convertInput(' Hi ', 'text', 'text')).toBe(' Hi ');
+  });
+
+  it.each<[Format, string, Format]>([
+    ['text', 'Hello, world', 'hex'],
+    ['text', 'Hello, world', 'number'],
+    ['hex', '00 00 A9', 'text'],
+    ['hex', 'C3 A9 0A', 'text'],
+    ['number', '18446744073709551616', 'hex'],
+    ['number', '12345', 'text'],
+  ])('never changes the encoded output (%s %j → %s)', (from, input, to) => {
+    const converted = convertInput(input, from, to);
+    if (converted === '') return;
+    for (const variant of ['crockford', 'ulid'] as const) {
+      expect(run(state({ variant, format: to, input: converted }))).toEqual(
+        run(state({ variant, format: from, input })),
+      );
+    }
   });
 });
 
