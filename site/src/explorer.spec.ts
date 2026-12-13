@@ -50,6 +50,10 @@ describe('bitTable', () => {
     expect(bitTable({ ...defaultState, mode: 'decode', input: '9U' })).toBe(
       null,
     );
+    // Hyphens alone decode, but to nothing.
+    expect(bitTable({ ...defaultState, mode: 'decode', input: '--' })).toBe(
+      null,
+    );
   });
 
   it('lays out a Crockford encoding with padding at the end', () => {
@@ -400,6 +404,68 @@ describe('move', () => {
     });
   });
 
+  it('treats Home and End at the end they go to as an edge', () => {
+    expect(move(t, { row: 'bits', bit: 0 }, 'Home')).toEqual({
+      cursor: { row: 'bits', bit: 0 },
+      edge: 'Start of the bits row.',
+    });
+    expect(move(t, { row: 'bytes', bit: 16 }, 'End')).toEqual({
+      cursor: { row: 'bytes', bit: 16 },
+      edge: 'End of the bytes row.',
+    });
+  });
+
+  describe('with Command, as on a Mac', () => {
+    const meta = { meta: true };
+
+    it('goes to the ends of a row with Left and Right', () => {
+      expect(move(t, { row: 'bits', bit: 12 }, 'ArrowLeft', meta)).toEqual(
+        move(t, { row: 'bits', bit: 12 }, 'Home'),
+      );
+      expect(move(t, { row: 'bits', bit: 12 }, 'ArrowRight', meta)).toEqual(
+        move(t, { row: 'bits', bit: 12 }, 'End'),
+      );
+      expect(move(t, { row: 'bits', bit: 19 }, 'ArrowRight', meta)).toEqual({
+        cursor: { row: 'bits', bit: 19 },
+        edge: 'End of the bits row.',
+      });
+    });
+
+    it('goes to the top and bottom rows with Up and Down, on the same bit', () => {
+      // Encode order, top to bottom: bytes, bits, symbols
+      expect(move(t, { row: 'bytes', bit: 6 }, 'ArrowDown', meta)).toEqual(
+        move(t, { row: 'bits', bit: 6 }, 'ArrowDown'),
+      );
+      expect(move(t, { row: 'symbols', bit: 6 }, 'ArrowUp', meta)).toEqual(
+        move(t, { row: 'bits', bit: 6 }, 'ArrowUp'),
+      );
+      // From the middle row it is one step, as without Command.
+      expect(move(t, { row: 'bits', bit: 6 }, 'ArrowUp', meta)).toEqual(
+        move(t, { row: 'bits', bit: 6 }, 'ArrowUp'),
+      );
+    });
+
+    it('stays put on the top or bottom row and says why', () => {
+      expect(move(t, { row: 'bytes', bit: 3 }, 'ArrowUp', meta)).toEqual({
+        cursor: { row: 'bytes', bit: 3 },
+        edge: 'Bytes is the top row.',
+      });
+      expect(move(t, { row: 'symbols', bit: 3 }, 'ArrowDown', meta)).toEqual({
+        cursor: { row: 'symbols', bit: 3 },
+        edge: 'Symbols is the bottom row.',
+      });
+    });
+
+    it('does not move off the check symbol', () => {
+      const checked = table({ ...encodeHi, checksum: true });
+      const check: Cursor = { row: 'symbols', bit: 20 };
+      expect(move(checked, check, 'ArrowUp', meta)).toEqual({
+        cursor: check,
+        edge: 'The check symbol has no bits.',
+      });
+    });
+  });
+
   it('stays put at the edges and says why', () => {
     expect(move(t, { row: 'bits', bit: 0 }, 'ArrowLeft')).toEqual({
       cursor: { row: 'bits', bit: 0 },
@@ -429,9 +495,10 @@ describe('move', () => {
     const check: Cursor = { row: 'symbols', bit: 20 };
 
     it('is reached from the last symbol and left back to it', () => {
-      expect(move(checked, { row: 'symbols', bit: 15 }, 'ArrowRight')).toEqual(
-        { cursor: check, label: label(checked, check) },
-      );
+      expect(move(checked, { row: 'symbols', bit: 15 }, 'ArrowRight')).toEqual({
+        cursor: check,
+        label: label(checked, check),
+      });
       expect(move(checked, check, 'ArrowLeft')).toEqual({
         cursor: { row: 'symbols', bit: 15 },
         label: label(checked, { row: 'symbols', bit: 15 }),

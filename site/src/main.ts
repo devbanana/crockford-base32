@@ -1,7 +1,9 @@
 import {
   BitTable,
   bitTable,
+  characterName,
   Cursor,
+  hexOf,
   Key,
   label as labelFor,
   move,
@@ -9,7 +11,6 @@ import {
   rowOrder,
   startCursor,
 } from './explorer';
-import { byteCaption, hexOf } from './describe';
 import {
   fromHash,
   PlaygroundState,
@@ -184,6 +185,12 @@ function clampCursor(t: BitTable, c: Cursor): Cursor {
   return { row: c.row, bit: Math.min(c.bit, max) };
 }
 
+/** The character a byte belongs to, as shown on it: "H", "é 1/2". */
+function byteCaption(char: { text: string; index: number; count: number }) {
+  const name = characterName(char.text);
+  return char.count === 1 ? name : `${name} ${char.index + 1}/${char.count}`;
+}
+
 function itemNode(
   className: string,
   face: string,
@@ -212,6 +219,13 @@ function buildExplorer(state: PlaygroundState, t: BitTable): void {
   const order = rowOrder(t.mode);
   const tracks = order.map(row => ROW_HEIGHTS[row]).join(' ');
   explorerEl.style.setProperty('--rows', `repeat(${blocks}, ${tracks} 0.9rem)`);
+  // A single block is only as wide as what it holds, so short input doesn't
+  // scroll into empty columns on a phone.
+  const used = hasCheck ? checkColumn + CHECK_WIDTH : end;
+  explorerEl.style.setProperty(
+    '--columns',
+    String(blocks === 1 ? used : BLOCK),
+  );
 
   const gridRow = (row: Row, column: number) =>
     String(Math.floor(column / BLOCK) * 4 + order.indexOf(row) + 1);
@@ -308,11 +322,7 @@ function buildExplorer(state: PlaygroundState, t: BitTable): void {
             ? itemNode('pad', b.length >= 2 ? 'pad' : '')
             : b.char === null
             ? itemNode(tintAt[b.start], hexOf(b.value))
-            : itemNode(
-                tintAt[b.start],
-                byteCaption(b) as string,
-                hexOf(b.value),
-              );
+            : itemNode(tintAt[b.start], byteCaption(b.char), hexOf(b.value));
         place(node, row, offset + b.start, b.length);
         add(node, b.start, b.length);
       }
@@ -361,11 +371,13 @@ function syncExplorer(focus: boolean, spoken?: string): void {
   const length = Number(current.dataset.length);
   const related = new Set<HTMLElement>();
   if (length === 0) {
-    // The check symbol is worked out from all of the bytes.
+    // The check symbol is worked out from all of the bytes, not padding.
     for (const node of Array.from(
-      (lists.get('bytes') as HTMLElement).children,
+      (lists.get('bytes') as HTMLElement).querySelectorAll<HTMLElement>(
+        '.xi:not(.pad)',
+      ),
     )) {
-      related.add(node as HTMLElement);
+      related.add(node);
     }
   } else {
     for (const row of lists.keys()) {
@@ -755,9 +767,13 @@ inputEl.addEventListener('keydown', event => {
 });
 explorerEl.addEventListener('keydown', event => {
   if (table === null || !KEYS.has(event.key)) return;
-  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  // Command is the Mac way to reach the ends: Left and Right go to the ends of
+  // the row, Up and Down to the top and bottom rows.
+  if (event.altKey || event.ctrlKey) return;
   event.preventDefault();
-  const moved = move(table, cursor, event.key as Key);
+  const moved = move(table, cursor, event.key as Key, {
+    meta: event.metaKey,
+  });
   if ('edge' in moved) {
     bump();
     return;

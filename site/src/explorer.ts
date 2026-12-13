@@ -1,8 +1,48 @@
 import { Buffer } from 'buffer';
 import { CrockfordBase32 } from '../../src/index';
-import { characterName, hexOf } from './describe';
-import { ALPHABET, CHECK_ALPHABET, labelBytes } from './explain';
 import { PlaygroundState, run } from './playground';
+
+const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const CHECK_ALPHABET = `${ALPHABET}*~$=U`;
+
+// Characters that would be invisible or confusing if shown as themselves.
+const CHARACTER_NAMES: Record<string, string> = {
+  ' ': 'space',
+  '\n': 'line break',
+  '\r': 'carriage return',
+  '\t': 'tab',
+  [String.fromCharCode(0xa0)]: 'no-break space',
+  [String.fromCharCode(0xfeff)]: 'byte order mark',
+};
+
+export function hexOf(value: number): string {
+  return `0x${value.toString(16).toUpperCase().padStart(2, '0')}`;
+}
+
+export function characterName(text: string): string {
+  return CHARACTER_NAMES[text] ?? text;
+}
+
+type ByteChar = { text: string; index: number; count: number };
+type LabelledByte = { value: number; char: ByteChar | null };
+
+/** Each byte, with the character of the text it belongs to, if any. */
+function labelBytes(bytes: Buffer, text: string | null): LabelledByte[] {
+  const labels: LabelledByte[] = Array.from(bytes, value => ({
+    value,
+    char: null,
+  }));
+  if (text === null) return labels;
+  let offset = 0;
+  for (const character of text) {
+    const count = Buffer.byteLength(character);
+    for (let index = 0; index < count; index++) {
+      labels[offset + index].char = { text: character, index, count };
+    }
+    offset += count;
+  }
+  return labels;
+}
 
 export type Row = 'symbols' | 'bits' | 'bytes';
 export type Cursor = { row: Row; bit: number };
@@ -35,7 +75,7 @@ export type ByteItem =
       start: number;
       length: number;
       value: number;
-      char: { text: string; index: number; count: number } | null;
+      char: ByteChar | null;
     }
   | { kind: 'padding'; start: number; length: number };
 
@@ -64,7 +104,7 @@ export function bitTable(state: PlaygroundState): BitTable | null {
   const checksum = state.checksum && !ulid;
 
   let typedSymbols: TypedSymbol[];
-  let bytes: ReturnType<typeof labelBytes>;
+  let bytes: LabelledByte[];
   if (result.mode === 'encode') {
     typedSymbols = Array.from(result.output, typed => ({
       typed,
@@ -187,13 +227,16 @@ function itemsOf(table: BitTable, row: Row): Item[] {
   }));
 }
 
-/** The item over a bit. The check symbol has no bits and sits at the end. */
+/**
+ * The item over a bit. Every bit has one in every row; the check symbol has
+ * no bits and sits one past the last.
+ */
 function itemAt<T extends Item>(items: T[], bit: number): T {
-  return (items.find(
+  return items.find(
     item =>
       (bit >= item.start && bit < item.start + item.length) ||
       (item.length === 0 && item.start === bit),
-  ) ?? items[items.length - 1]) as T;
+  ) as T;
 }
 
 function overlapping<T extends Item>(items: T[], item: Item): T[] {
@@ -357,8 +400,17 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-export function move(table: BitTable, cursor: Cursor, key: Key): MoveResult {
+export function move(
+  table: BitTable,
+  cursor: Cursor,
+  key: Key,
+  modifiers: { meta?: boolean } = {},
+): MoveResult {
   const { row, bit } = cursor;
+  if (modifiers.meta) {
+    if (key === 'ArrowLeft') key = 'Home';
+    else if (key === 'ArrowRight') key = 'End';
+  }
   const stay = (edge: string): MoveResult => ({ cursor, edge });
 
   if (key === 'ArrowUp' || key === 'ArrowDown') {
@@ -367,7 +419,12 @@ export function move(table: BitTable, cursor: Cursor, key: Key): MoveResult {
     }
     const order = rowOrder(table.mode);
     const up = key === 'ArrowUp';
-    const target = order[order.indexOf(row) + (up ? -1 : 1)];
+    const target = modifiers.meta
+      ? order[up ? 0 : order.length - 1]
+      : order[order.indexOf(row) + (up ? -1 : 1)];
+    if (target === row) {
+      return stay(`${capitalize(row)} is the ${up ? 'top' : 'bottom'} row.`);
+    }
     if (target === undefined) {
       return stay(`${capitalize(row)} is the ${up ? 'top' : 'bottom'} row.`);
     }

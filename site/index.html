@@ -412,7 +412,7 @@
       .explorer > * {
         grid-area: 1 / 1;
         display: grid;
-        grid-template-columns: 4.5rem repeat(40, var(--cell));
+        grid-template-columns: 4.5rem repeat(var(--columns, 40), var(--cell));
         grid-template-rows: var(--rows);
       }
       .explorer [role='listbox'] {
@@ -421,8 +421,15 @@
       .explorer [role='listbox']:focus {
         outline: none;
       }
+      /* Stays in view when a long block scrolls sideways on a phone. */
       .row-name {
-        align-self: center;
+        position: sticky;
+        left: 0;
+        z-index: 2;
+        align-self: stretch;
+        display: flex;
+        align-items: center;
+        background: var(--paper);
         font-size: 0.875rem;
         font-weight: 600;
         color: var(--muted);
@@ -493,6 +500,21 @@
       .xi.rel {
         outline: 2px solid var(--ink);
         outline-offset: -2px;
+      }
+      /* The item being explored stays marked when focus is elsewhere; the
+         ring shows keyboard focus. */
+      .xi.cur {
+        background: var(--marker);
+        border-color: var(--marker);
+        color: var(--marker-ink);
+      }
+      .xi.cur small {
+        color: inherit;
+      }
+      @media (forced-colors: active) {
+        .xi.cur {
+          outline: 3px solid Highlight;
+        }
       }
       [role='listbox']:focus .xi.cur {
         z-index: 1;
@@ -682,8 +704,8 @@
         </p>
         <div id="explainer-body">
           <p class="explainer-note">
-            Arrow keys move along a row. Up and Down change rows on the same
-            bit.
+            Select a byte, bit, or symbol to see how they connect. Arrow keys
+            move along a row; Up and Down change rows on the same bit.
           </p>
           <div class="explorer-scroll">
             <div class="explorer" id="explorer"></div>
