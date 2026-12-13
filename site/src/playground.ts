@@ -140,17 +140,38 @@ export function convertInput(
     bytes = parsed;
   }
 
+  return formatBytes(bytes, to);
+}
+
+// Larger files are not worth rewriting into the input box.
+const MAX_CONVERTED_BYTES = 100 * 1024;
+
+/**
+ * Shows a file's bytes as input in another format so the encoded output stays
+ * the same. Returns '' when the bytes cannot be shown exactly or are too large.
+ */
+export function convertFile(
+  bytes: Uint8Array,
+  to: PlaygroundState['format'],
+): string {
+  return bytes.length > MAX_CONVERTED_BYTES
+    ? ''
+    : formatBytes(Buffer.from(bytes), to);
+}
+
+function formatBytes(bytes: Buffer, to: PlaygroundState['format']): string {
+  if (bytes.length === 0 || to === 'file') {
+    return '';
+  }
   if (to === 'hex') {
     return (bytes.toString('hex').toUpperCase().match(/../g) ?? []).join(' ');
   }
   if (to === 'number') {
     // A leading zero byte would be lost, changing the encoded output.
-    return bytes.length > 1 && bytes[0] === 0
+    return bytes.length > MAX_NUMBER_BYTES ||
+      (bytes.length > 1 && bytes[0] === 0)
       ? ''
       : BigInt(`0x${bytes.toString('hex')}`).toString();
-  }
-  if (to === 'file') {
-    return '';
   }
   const text = decodeText(bytes);
   return text === null || text.includes('\r') ? '' : text;

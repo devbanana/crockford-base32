@@ -1,5 +1,6 @@
 import { CrockfordBase32, CrockfordBase32Error } from '../../src/index';
 import {
+  convertFile,
   convertInput,
   defaultState,
   downloadName,
@@ -466,6 +467,15 @@ describe('convertInput', () => {
     });
   });
 
+  it('converts to an integer only up to 1 KB, like decoding', () => {
+    const hex = (n: number) => 'AB'.repeat(n);
+    expect(convertInput(hex(1024), 'hex', 'number')).toBe(
+      BigInt(`0x${hex(1024)}`).toString(),
+    );
+    expect(convertInput(hex(1025), 'hex', 'number')).toBe('');
+    expect(convertInput('a'.repeat(1025), 'text', 'number')).toBe('');
+  });
+
   it('round-trips text that keeps a byte order mark', () => {
     expect(convertInput('﻿hi', 'text', 'hex')).toBe('EF BB BF 68 69');
     expect(convertInput('EF BB BF 68 69', 'hex', 'text')).toBe('﻿hi');
@@ -496,6 +506,96 @@ describe('convertInput', () => {
     for (const variant of ['crockford', 'ulid'] as const) {
       expect(run(state({ variant, format: to, input: converted }))).toEqual(
         run(state({ variant, format: from, input })),
+      );
+    }
+  });
+});
+
+describe('convertFile', () => {
+  const KB = 1024;
+  const bytes = (values: number[]) => Uint8Array.from(values);
+
+  it('converts to spaced, uppercase hex', () => {
+    expect(convertFile(bytes([0, 0xa9, 0xff]), 'hex')).toBe('00 A9 FF');
+  });
+
+  it('converts printable UTF-8 to text', () => {
+    expect(convertFile(Buffer.from('Hello'), 'text')).toBe('Hello');
+    expect(convertFile(Buffer.from('héllo 😀\ta\nb'), 'text')).toBe(
+      'héllo 😀\ta\nb',
+    );
+  });
+
+  it('converts to the decimal integer', () => {
+    expect(convertFile(Buffer.from('Hello'), 'number')).toBe('310939249775');
+    expect(convertFile(bytes([0]), 'number')).toBe('0');
+    expect(convertFile(bytes([1, 0]), 'number')).toBe('256');
+  });
+
+  describe('clears when the format cannot show the same bytes', () => {
+    it.each<[string, number[], PlaygroundState['format']]>([
+      ['invalid UTF-8 as text', [0xff, 0xfe], 'text'],
+      ['control characters as text', [0x61, 0x00], 'text'],
+      ['a carriage return as text', [0x61, 0x0d, 0x62], 'text'],
+      ['a leading zero byte as an integer', [0, 0xa9], 'number'],
+    ])('%s', (_, values, to) => {
+      expect(convertFile(bytes(values), to)).toBe('');
+    });
+  });
+
+  it('converts an empty file to empty input', () => {
+    for (const to of ['text', 'hex', 'number'] as const) {
+      expect(convertFile(new Uint8Array(0), to)).toBe('');
+    }
+  });
+
+  it('converts to hex up to 100 KB', () => {
+    const atLimit = convertFile(new Uint8Array(100 * KB).fill(0xab), 'hex');
+    expect(atLimit).toBe(
+      Array(100 * KB)
+        .fill('AB')
+        .join(' '),
+    );
+    expect(convertFile(new Uint8Array(100 * KB + 1), 'hex')).toBe('');
+  });
+
+  it('converts to text up to 100 KB', () => {
+    expect(convertFile(Buffer.alloc(100 * KB, 'a'), 'text')).toBe(
+      'a'.repeat(100 * KB),
+    );
+    expect(convertFile(Buffer.alloc(100 * KB + 1, 'a'), 'text')).toBe('');
+  });
+
+  it('converts to an integer up to 1 KB', () => {
+    expect(convertFile(new Uint8Array(KB).fill(0xab), 'number')).toBe(
+      BigInt(`0x${'ab'.repeat(KB)}`).toString(),
+    );
+    expect(convertFile(new Uint8Array(KB + 1).fill(0xab), 'number')).toBe('');
+  });
+
+  it('leaves the file bytes untouched', () => {
+    const file = bytes([0x48, 0x69]);
+    for (const to of ['text', 'hex', 'number'] as const) convertFile(file, to);
+    expect(Array.from(file)).toEqual([0x48, 0x69]);
+  });
+
+  it.each<[number[], PlaygroundState['format']]>([
+    [[0x48, 0x65, 0x6c, 0x6c, 0x6f], 'text'],
+    [[0, 0, 0xa9], 'hex'],
+    [[0x01, 0x00, 0xff], 'number'],
+    [[0xc3, 0xa9, 0x0a], 'text'],
+  ])('never changes the encoded output (%j → %s)', (values, to) => {
+    const converted = convertFile(bytes(values), to);
+    expect(converted).not.toBe('');
+    for (const variant of ['crockford', 'ulid'] as const) {
+      expect(run(state({ variant, format: to, input: converted }))).toEqual(
+        run(
+          state({
+            variant,
+            format: 'file',
+            file: { name: 'a.bin', bytes: bytes(values) },
+          }),
+        ),
       );
     }
   });

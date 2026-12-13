@@ -12,6 +12,7 @@ import {
   startCursor,
 } from './explorer';
 import {
+  convertFile,
   convertInput,
   downloadName,
   fromHash,
@@ -908,12 +909,14 @@ form.addEventListener('input', event => {
   const target = event.target as HTMLInputElement;
   if (target.name === 'mode') onModeChange(current);
   // Switching format keeps the same bytes when the new format can show them.
-  if (target.name === 'format')
-    inputEl.value = convertInput(
-      current.input,
-      current.format,
-      readForm().format,
-    );
+  if (target.name === 'format') {
+    const to = readForm().format;
+    // The file itself stays chosen, so switching back to File restores it.
+    inputEl.value =
+      current.format === 'file' && current.file !== null
+        ? convertFile(current.file.bytes, to)
+        : convertInput(current.input, current.format, to);
+  }
   current = readForm();
   update();
 });
