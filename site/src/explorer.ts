@@ -269,6 +269,8 @@ function byteName(item: ByteItem & { kind: 'byte' }): string {
 }
 
 /** "symbol 1" or "byte H": named by content, never position. Null for fill and padding. */
+function reference(item: Extract<Item, { kind: 'symbol' | 'byte' }>): string;
+function reference(item: Item): string | null;
 function reference(item: Item): string | null {
   if (item.kind === 'symbol') return `symbol ${item.typed}`;
   if (item.kind === 'byte') return `byte ${byteName(item)}`;
