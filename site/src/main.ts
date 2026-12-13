@@ -557,12 +557,16 @@ function renderSnippet(state: PlaygroundState, result: RunResult | null): void {
 let currentFile: PlaygroundState['file'] = null;
 // Bumped on every change of file, so a slow read can't land after a newer one.
 let fileToken = 0;
+// Set when the browser couldn't read the chosen file: a folder, or a file
+// moved or deleted since it was chosen.
+let fileError: string | null = null;
 // Read one byte past the larger limit (20 MiB, for Base32 files to decode), so
 // a huge file is refused without loading it.
 const FILE_READ_LIMIT = 20 * 1024 * 1024 + 1;
 
 function setFile(file: File | null): void {
   const token = ++fileToken;
+  fileError = null;
   if (file === null) {
     currentFile = null;
     current = readForm();
@@ -572,12 +576,21 @@ function setFile(file: File | null): void {
   void file
     .slice(0, FILE_READ_LIMIT)
     .arrayBuffer()
-    .then(buffer => {
-      if (token !== fileToken) return;
-      currentFile = { name: file.name, bytes: new Uint8Array(buffer) };
-      current = readForm();
-      update();
-    });
+    .then(
+      buffer => {
+        if (token !== fileToken) return;
+        currentFile = { name: file.name, bytes: new Uint8Array(buffer) };
+        current = readForm();
+        update();
+      },
+      () => {
+        if (token !== fileToken) return;
+        currentFile = null;
+        fileError = `Couldn't read ${file.name}. Choose a file, not a folder, and check that it hasn't been moved or deleted.`;
+        current = readForm();
+        update();
+      },
+    );
 }
 
 function readForm(): PlaygroundState {
@@ -603,6 +616,7 @@ function writeForm(state: PlaygroundState): void {
   checkbox('strict').checked = state.strict;
   inputEl.value = state.input;
   fileToken++;
+  fileError = null;
   currentFile = state.file;
   fileEl.value = '';
   // A file carried over from the other mode exists only in memory; show its
@@ -963,14 +977,19 @@ let lastResult: RunResult | null = null;
 
 function update(): void {
   const state = readForm();
-  const result = run(state);
+  const fileMode = usesFile(state);
+  const result: RunResult | null =
+    fileMode && fileError !== null
+      ? { ok: false, name: null, message: fileError }
+      : run(state);
   lastResult = result;
   renderControls(state);
   renderResult(state, result);
   renderExplorer(state, result);
   renderSnippet(state, result);
-  const fileMode = usesFile(state);
-  clearEl.hidden = fileMode ? state.file === null : state.input === '';
+  clearEl.hidden = fileMode
+    ? state.file === null && fileError === null
+    : state.input === '';
   clearEl.textContent = fileMode ? 'Clear file' : 'Clear input';
 
   const hash = toHash(state).replace(/^#/, '');
