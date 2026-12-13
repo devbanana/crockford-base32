@@ -162,7 +162,7 @@ describe('run', () => {
       expect(decode({ input: '91JPRV3F' })).toEqual({
         ok: true,
         mode: 'decode',
-        hex: '48656c6c6f',
+        hex: '48656C6C6F',
         text: 'Hello',
         number: '310939249775',
         byteLength: 5,
@@ -173,7 +173,7 @@ describe('run', () => {
     it('returns null text when the bytes are not valid UTF-8', () => {
       expect(decode({ input: 'ZZZG' })).toMatchObject({
         ok: true,
-        hex: 'ffff',
+        hex: 'FFFF',
         text: null,
       });
     });
@@ -217,7 +217,7 @@ describe('run', () => {
     it('never reports a canonical form for the ULID variant', () => {
       expect(decode({ input: 'zz', variant: 'ulid' })).toMatchObject({
         ok: true,
-        hex: '03ff',
+        hex: '03FF',
         canonical: null,
       });
     });
@@ -372,7 +372,7 @@ describe('snippet', () => {
     [
       'hex as a hex Buffer, tidied up',
       { format: 'hex', input: ' 0x48 65 6C\n6c 6F ' },
-      "CrockfordBase32.encode(Buffer.from('48656c6c6f', 'hex'))",
+      "CrockfordBase32.encode(Buffer.from('48656C6C6F', 'hex'))",
     ],
     [
       'a safe integer as a number',
@@ -512,7 +512,9 @@ describe('snippet', () => {
       const result = run(s);
       const code = snippet(s) as string;
       if (result?.ok && result.mode === 'decode') {
-        expect((evaluate(code) as Buffer).toString('hex')).toBe(result.hex);
+        expect((evaluate(code) as Buffer).toString('hex').toUpperCase()).toBe(
+          result.hex,
+        );
       } else {
         expect(() => evaluate(code)).toThrow(CrockfordBase32Error);
       }

@@ -134,7 +134,7 @@ function decode(state: PlaygroundState): RunResult | null {
           checksum: state.checksum,
           strict: state.strict,
         });
-    const hex = bytes.toString('hex');
+    const hex = bytes.toString('hex').toUpperCase();
     const canonical = ulid
       ? input
       : CrockfordBase32.canonicalize(input, {
@@ -228,7 +228,9 @@ export function snippet(state: PlaygroundState): string | null {
         ? parsed.toString()
         : `${parsed.toString()}n`;
   } else if (state.format === 'hex') {
-    argument = `Buffer.from(${quote(parsed.toString('hex'))}, 'hex')`;
+    argument = `Buffer.from(${quote(
+      parsed.toString('hex').toUpperCase(),
+    )}, 'hex')`;
   } else {
     argument = `Buffer.from(${quote(state.input)})`;
   }

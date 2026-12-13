@@ -52,7 +52,7 @@ const checkbox = (name: string) =>
 
 const PLACEHOLDERS = {
   text: 'Hello',
-  hex: '48 65 6c 6c 6f',
+  hex: '48 65 6C 6C 6F',
   number: '310939249775',
   decode: '91JP-RV3F',
 };
@@ -723,7 +723,7 @@ const defaultHash = toHash(fromHash('')).replace(/^#/, '');
 
 function utf8Hex(text: string): string {
   return Array.from(new TextEncoder().encode(text), byte =>
-    byte.toString(16).padStart(2, '0'),
+    byte.toString(16).toUpperCase().padStart(2, '0'),
   ).join('');
 }
 
