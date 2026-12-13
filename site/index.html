@@ -399,6 +399,9 @@
         max-height: 34rem;
         overflow: auto;
         padding: 4px;
+        /* Scrolling an item into view keeps it clear of the sticky row
+           names (4.5rem, plus the padding). */
+        scroll-padding-inline-start: calc(4.5rem + 4px);
       }
       .explorer {
         --cell: 1.4rem;

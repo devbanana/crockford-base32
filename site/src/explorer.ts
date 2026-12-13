@@ -265,37 +265,35 @@ function byteName(item: ByteItem & { kind: 'byte' }): string {
   const name = characterName(item.char.text);
   return item.char.count === 1
     ? name
-    : `${name}, part ${item.char.index + 1} of ${item.char.count}`;
+    : `${name} part ${item.char.index + 1} of ${item.char.count}`;
 }
 
-/** "symbol 2 (1)" or "byte 1 (H)"; null for fill and padding. */
-function reference(table: BitTable, item: Item): string | null {
-  if (item.kind === 'symbol') {
-    return `symbol ${
-      table.symbols.filter(s => s.kind === 'symbol').indexOf(item) + 1
-    } (${item.typed})`;
-  }
-  if (item.kind === 'byte') {
-    return `byte ${
-      table.bytes.filter(b => b.kind === 'byte').indexOf(item) + 1
-    } (${byteName(item)})`;
-  }
+/** "symbol 1" or "byte H": named by content, never position. Null for fill and padding. */
+function reference(item: Item): string | null {
+  if (item.kind === 'symbol') return `symbol ${item.typed}`;
+  if (item.kind === 'byte') return `byte ${byteName(item)}`;
   return null;
 }
 
-/** "bytes 1 (H) and 2 (i)", "byte 2 (i) and padding", "fill and symbol 1 (Z)". */
-function summarize(table: BitTable, items: Item[]): string {
+/**
+ * "symbols 9 and 1", "byte i and padding", "fill and symbol Z". Without nouns,
+ * just "H and i".
+ */
+function summarize(items: Item[], nouns = true): string {
   const segments: string[] = [];
   let group: string[] = [];
   let noun = '';
   const flush = () => {
     if (group.length > 0) {
-      segments.push(`${noun}${group.length > 1 ? 's' : ''} ${join(group)}`);
+      const names = join(group);
+      segments.push(
+        nouns ? `${noun}${group.length > 1 ? 's' : ''} ${names}` : names,
+      );
       group = [];
     }
   };
   for (const item of items) {
-    const ref = reference(table, item);
+    const ref = reference(item);
     if (ref === null) {
       flush();
       segments.push(item.kind);
@@ -312,7 +310,6 @@ function summarize(table: BitTable, items: Item[]): string {
 function describeSymbol(table: BitTable, item: SymbolItem): string {
   if (item.kind === 'fill') {
     return `fill, ${spaced(table, item)}, added to complete ${summarize(
-      table,
       overlapping(table.bytes, item),
     )}`;
   }
@@ -327,14 +324,13 @@ function describeSymbol(table: BitTable, item: SymbolItem): string {
     return `check symbol ${heading}, ${what} mod 37`;
   }
   const direction = table.mode === 'encode' ? 'from' : 'into';
-  return `${heading}, ${spaced(table, item)}, ${direction} ${summarize(
-    table,
-    overlapping(table.bytes, item),
-  )}`;
+  return `${item.typed}${reads}, ${spaced(table, item)}, value ${
+    item.value
+  }, ${direction} ${summarize(overlapping(table.bytes, item), false)}`;
 }
 
 function describeByte(table: BitTable, item: ByteItem): string {
-  const symbols = summarize(table, overlapping(table.symbols, item));
+  const symbols = summarize(overlapping(table.symbols, item));
   if (item.kind === 'padding') {
     const action =
       table.mode === 'encode' ? 'added to complete' : 'dropped from';
@@ -344,7 +340,7 @@ function describeByte(table: BitTable, item: ByteItem): string {
   const heading =
     item.char === null
       ? hexOf(item.value)
-      : `${byteName(item).replace(', part', ' part')}, ${hexOf(item.value)}`;
+      : `${byteName(item)}, ${hexOf(item.value)}`;
   return `${heading}, ${spaced(table, item)}, ${direction} ${symbols}`;
 }
 
@@ -353,11 +349,11 @@ function describeBit(table: BitTable, bit: number): string {
   const byte = itemAt(table.bytes, bit);
   const inSymbol =
     symbol.kind === 'symbol'
-      ? `bit ${bit - symbol.start + 1} of 5 in ${reference(table, symbol)}`
+      ? `bit ${bit - symbol.start + 1} of 5 in ${reference(symbol)}`
       : 'fill';
   const inByte =
     byte.kind === 'byte'
-      ? `bit ${bit - byte.start + 1} of 8 in ${reference(table, byte)}`
+      ? `bit ${bit - byte.start + 1} of 8 in ${reference(byte)}`
       : 'padding';
   return `${table.bits[bit].value}, ${inSymbol}, ${inByte}`;
 }
@@ -386,11 +382,11 @@ function entering(table: BitTable, from: number, to: number): string {
   const parts: string[] = [];
   const symbol = itemAt(table.symbols, to);
   if (symbol !== itemAt(table.symbols, from)) {
-    parts.push(reference(table, symbol) ?? symbol.kind);
+    parts.push(reference(symbol) ?? symbol.kind);
   }
   const byte = itemAt(table.bytes, to);
   if (byte !== itemAt(table.bytes, from)) {
-    parts.push(reference(table, byte) ?? byte.kind);
+    parts.push(reference(byte) ?? byte.kind);
   }
   parts.push(String(table.bits[to].value));
   return parts.join(', ');

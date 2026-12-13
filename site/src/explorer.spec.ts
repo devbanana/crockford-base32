@@ -16,6 +16,9 @@ import { defaultState, PlaygroundState } from './playground';
 // - bytes: one item per byte, plus "padding" items over bits that belong to a
 //   symbol but to no byte.
 // A cursor is a row and a bit position, so Up and Down stay on the same bit.
+//
+// Labels name other items by content ("into symbols 1, M and G", "from H and
+// i"), never by position: heard aloud, positions mix with symbol values.
 
 function table(overrides: Partial<PlaygroundState>): BitTable {
   const result = bitTable({ ...defaultState, ...overrides });
@@ -166,61 +169,59 @@ describe('label', () => {
   describe('encoding', () => {
     const t = table(encodeHi);
 
-    it('describes symbols by their bits and the bytes they come from', () => {
-      expect(label(t, at('symbols', 0))).toBe(
-        '9, value 9, 0 1 0 0 1, from byte 1 (H)',
-      );
+    it('describes symbols by their bits and the bytes they come from, named by content', () => {
+      expect(label(t, at('symbols', 0))).toBe('9, 0 1 0 0 1, value 9, from H');
       expect(label(t, at('symbols', 7))).toBe(
-        '1, value 1, 0 0 0 0 1, from bytes 1 (H) and 2 (i)',
+        '1, 0 0 0 0 1, value 1, from H and i',
       );
       expect(label(t, at('symbols', 15))).toBe(
-        'G, value 16, 1 0 0 0 0, from byte 2 (i) and padding',
+        'G, 1 0 0 0 0, value 16, from i and padding',
       );
     });
 
     it('describes bytes by their bits and the symbols they go into', () => {
       expect(label(t, at('bytes', 3))).toBe(
-        'H, 0x48, 0 1 0 0 1 0 0 0, into symbols 1 (9) and 2 (1)',
+        'H, 0x48, 0 1 0 0 1 0 0 0, into symbols 9 and 1',
       );
       expect(label(t, at('bytes', 8))).toBe(
-        'i, 0x69, 0 1 1 0 1 0 0 1, into symbols 2 (1), 3 (M) and 4 (G)',
+        'i, 0x69, 0 1 1 0 1 0 0 1, into symbols 1, M and G',
       );
       expect(label(t, at('bytes', 18))).toBe(
-        'padding, 0 0 0 0, added to complete symbol 4 (G)',
+        'padding, 0 0 0 0, added to complete symbol G',
       );
     });
 
     it('places each bit in its symbol and byte', () => {
       expect(label(t, at('bits', 5))).toBe(
-        '0, bit 1 of 5 in symbol 2 (1), bit 6 of 8 in byte 1 (H)',
+        '0, bit 1 of 5 in symbol 1, bit 6 of 8 in byte H',
       );
       expect(label(t, at('bits', 17))).toBe(
-        '0, bit 3 of 5 in symbol 4 (G), padding',
+        '0, bit 3 of 5 in symbol G, padding',
       );
     });
 
     it('names bytes by hex when there is no text', () => {
       const ulid = table({ format: 'hex', input: '48', variant: 'ulid' });
       expect(label(ulid, at('symbols', 0))).toBe(
-        '2, value 2, 0 0 0 1 0, from padding and byte 1 (0x48)',
+        '2, 0 0 0 1 0, value 2, from padding and 0x48',
       );
       expect(label(ulid, at('bytes', 2))).toBe(
-        '0x48, 0 1 0 0 1 0 0 0, into symbols 1 (2) and 2 (8)',
+        '0x48, 0 1 0 0 1 0 0 0, into symbols 2 and 8',
       );
       expect(label(ulid, at('bytes', 0))).toBe(
-        'padding, 0 0, added to complete symbol 1 (2)',
+        'padding, 0 0, added to complete symbol 2',
       );
     });
 
     it('names multi-byte and invisible characters', () => {
       expect(label(table({ input: 'é' }), at('bytes', 0))).toBe(
-        'é part 1 of 2, 0xC3, 1 1 0 0 0 0 1 1, into symbols 1 (R) and 2 (E)',
+        'é part 1 of 2, 0xC3, 1 1 0 0 0 0 1 1, into symbols R and E',
       );
       expect(label(table({ input: 'é' }), at('symbols', 0))).toBe(
-        'R, value 24, 1 1 0 0 0, from byte 1 (é, part 1 of 2)',
+        'R, 1 1 0 0 0, value 24, from é part 1 of 2',
       );
       expect(label(table({ input: ' ' }), at('bytes', 0))).toBe(
-        'space, 0x20, 0 0 1 0 0 0 0 0, into symbols 1 (4) and 2 (0)',
+        'space, 0x20, 0 0 1 0 0 0 0 0, into symbols 4 and 0',
       );
     });
 
@@ -239,59 +240,55 @@ describe('label', () => {
   describe('decoding', () => {
     it('describes symbols by the bytes they go into', () => {
       const t = table(decodeHi);
-      expect(label(t, at('symbols', 0))).toBe(
-        '9, value 9, 0 1 0 0 1, into byte 1 (H)',
-      );
+      expect(label(t, at('symbols', 0))).toBe('9, 0 1 0 0 1, value 9, into H');
       expect(label(t, at('symbols', 15))).toBe(
-        'G, value 16, 1 0 0 0 0, into byte 2 (i) and padding',
+        'G, 1 0 0 0 0, value 16, into i and padding',
       );
       expect(label(t, at('bytes', 8))).toBe(
-        'i, 0x69, 0 1 1 0 1 0 0 1, from symbols 2 (1), 3 (M) and 4 (G)',
+        'i, 0x69, 0 1 1 0 1 0 0 1, from symbols 1, M and G',
       );
       expect(label(t, at('bytes', 16))).toBe(
-        'padding, 0 0 0 0, dropped from symbol 4 (G)',
+        'padding, 0 0 0 0, dropped from symbol G',
       );
     });
 
     it('refers to symbols as typed, and says what I, L, and O read as', () => {
       expect(
         label(table({ mode: 'decode', input: '91mg' }), at('bytes', 8)),
-      ).toBe('i, 0x69, 0 1 1 0 1 0 0 1, from symbols 2 (1), 3 (m) and 4 (g)');
+      ).toBe('i, 0x69, 0 1 1 0 1 0 0 1, from symbols 1, m and g');
       expect(
         label(table({ mode: 'decode', input: '9LMG' }), at('symbols', 5)),
-      ).toBe('L, reads as 1, value 1, 0 0 0 0 1, into bytes 1 (H) and 2 (i)');
+      ).toBe('L, reads as 1, 0 0 0 0 1, value 1, into H and i');
     });
 
     it('describes fill and the bytes that hold it', () => {
       const z = table({ mode: 'decode', input: 'Z' });
       expect(label(z, at('symbols', 0))).toBe(
-        'Z, value 31, 1 1 1 1 1, into byte 1 (0xF8)',
+        'Z, 1 1 1 1 1, value 31, into 0xF8',
       );
       expect(label(z, at('symbols', 6))).toBe(
-        'fill, 0 0 0, added to complete byte 1 (0xF8)',
+        'fill, 0 0 0, added to complete byte 0xF8',
       );
       expect(label(z, at('bytes', 0))).toBe(
-        '0xF8, 1 1 1 1 1 0 0 0, from symbol 1 (Z) and fill',
+        '0xF8, 1 1 1 1 1 0 0 0, from symbol Z and fill',
       );
-      expect(label(z, at('bits', 6))).toBe(
-        '0, fill, bit 7 of 8 in byte 1 (0xF8)',
-      );
+      expect(label(z, at('bits', 6))).toBe('0, fill, bit 7 of 8 in byte 0xF8');
 
       const ulid = table({ mode: 'decode', input: 'Z', variant: 'ulid' });
       expect(label(ulid, at('bytes', 0))).toBe(
-        '0x1F, 0 0 0 1 1 1 1 1, from fill and symbol 1 (Z)',
+        '0x1F, 0 0 0 1 1 1 1 1, from fill and symbol Z',
       );
 
       const kept = table({ mode: 'decode', input: '91MGZ' });
       expect(label(kept, at('symbols', 20))).toBe(
-        'Z, value 31, 1 1 1 1 1, into bytes 3 (0x0F) and 4 (0x80)',
+        'Z, 1 1 1 1 1, value 31, into 0x0F and 0x80',
       );
     });
 
     it('describes ULID padding dropped from the front', () => {
       const t = table({ mode: 'decode', input: '91MGZ', variant: 'ulid' });
       expect(label(t, at('bytes', 0))).toBe(
-        'padding, 0, dropped from symbol 1 (9)',
+        'padding, 0, dropped from symbol 9',
       );
     });
 
@@ -323,11 +320,11 @@ describe('move', () => {
     });
     expect(move(t, { row: 'bits', bit: 4 }, 'ArrowRight')).toEqual({
       cursor: { row: 'bits', bit: 5 },
-      label: 'symbol 2 (1), 0',
+      label: 'symbol 1, 0',
     });
     expect(move(t, { row: 'bits', bit: 7 }, 'ArrowRight')).toEqual({
       cursor: { row: 'bits', bit: 8 },
-      label: 'byte 2 (i), 0',
+      label: 'byte i, 0',
     });
     expect(move(t, { row: 'bits', bit: 15 }, 'ArrowRight')).toEqual({
       cursor: { row: 'bits', bit: 16 },
@@ -335,7 +332,7 @@ describe('move', () => {
     });
     expect(move(t, { row: 'bits', bit: 5 }, 'ArrowLeft')).toEqual({
       cursor: { row: 'bits', bit: 4 },
-      label: 'symbol 1 (9), 1',
+      label: 'symbol 9, 1',
     });
   });
 
@@ -344,7 +341,7 @@ describe('move', () => {
     const long = table({ format: 'hex', input: '48694869486948' });
     expect(move(long, { row: 'bits', bit: 39 }, 'ArrowRight')).toEqual({
       cursor: { row: 'bits', bit: 40 },
-      label: 'symbol 9 (D), byte 6 (0x69), 0',
+      label: 'symbol D, byte 0x69, 0',
     });
   });
 
@@ -375,8 +372,7 @@ describe('move', () => {
     // Encode order, top to bottom: bytes, bits, symbols
     expect(move(t, { row: 'bits', bit: 6 }, 'ArrowDown')).toEqual({
       cursor: { row: 'symbols', bit: 6 },
-      label:
-        '1, value 1, 0 0 0 0 1, from bytes 1 (H) and 2 (i). At its bit 2 of 5.',
+      label: '1, 0 0 0 0 1, value 1, from H and i. At its bit 2 of 5.',
     });
     expect(move(t, { row: 'symbols', bit: 6 }, 'ArrowUp')).toEqual({
       cursor: { row: 'bits', bit: 6 },
@@ -385,7 +381,7 @@ describe('move', () => {
     expect(move(t, { row: 'bits', bit: 6 }, 'ArrowUp')).toEqual({
       cursor: { row: 'bytes', bit: 6 },
       label:
-        'H, 0x48, 0 1 0 0 1 0 0 0, into symbols 1 (9) and 2 (1). At its bit 7 of 8.',
+        'H, 0x48, 0 1 0 0 1 0 0 0, into symbols 9 and 1. At its bit 7 of 8.',
     });
   });
 
