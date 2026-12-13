@@ -339,8 +339,12 @@
         margin: 0;
         color: var(--muted);
       }
+      .preview,
       output.encoded {
+        position: relative;
         display: block;
+      }
+      output.encoded {
         font: 600 clamp(1.5rem, 5vw, 2.25rem) / 1.25 var(--mono);
         letter-spacing: 0.04em;
         overflow-wrap: anywhere;
@@ -376,11 +380,17 @@
       }
       /* Long output reads as data, not a headline. */
       output.preview {
-        display: block;
         font: 500 1rem/1.5 var(--mono);
         overflow-wrap: anywhere;
       }
+      .preview-measure {
+        position: absolute;
+        inset: 0 0 auto;
+        visibility: hidden;
+        pointer-events: none;
+      }
       .preview-note {
+        display: block;
         color: var(--muted);
         font: 400 0.875rem/1.4 var(--sans);
         user-select: none;

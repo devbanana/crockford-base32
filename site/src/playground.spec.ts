@@ -1,5 +1,6 @@
 import { CrockfordBase32, CrockfordBase32Error } from '../../src/index';
 import {
+  characterCount,
   convertFile,
   convertInput,
   defaultState,
@@ -326,10 +327,32 @@ describe('file input', () => {
     ).toEqual(run(state({ format: 'hex', input: '48' })));
   });
 
-  it('returns null until a file is chosen, or for an empty file', () => {
+  it('returns null until a file is chosen', () => {
     expect(run(state({ format: 'file', file: null }))).toBeNull();
-    expect(run(state({ format: 'file', file: file([]) }))).toBeNull();
   });
+
+  it.each([false, true])(
+    'round-trips a zero-byte file with checksum %s',
+    checksum => {
+      const original = state({ format: 'file', file: file([]), checksum });
+      const encoded = run(original);
+      expect(encoded).toEqual({
+        ok: true,
+        mode: 'encode',
+        output: checksum ? '0' : '',
+      });
+      const next = switchMode(original, encoded);
+      const decoded = run(next);
+      expect(decoded).toMatchObject({
+        ok: true,
+        mode: 'decode',
+        byteLength: 0,
+        hex: '',
+      });
+      expect(switchMode(next, decoded).file).toEqual(original.file);
+      expect(snippet(next)).toContain('fs.readFileSync');
+    },
+  );
 
   it('ignores a file while another format is chosen', () => {
     expect(
@@ -603,6 +626,13 @@ describe('convertFile', () => {
         ),
       );
     }
+  });
+});
+
+describe('characterCount', () => {
+  it('counts Unicode code points for the decoded text preview', () => {
+    expect(characterCount('A😀é\r\n')).toBe(5);
+    expect(characterCount('')).toBe(0);
   });
 });
 
@@ -1099,11 +1129,14 @@ describe('decoding a file', () => {
     ).toEqual(run(typed('91JPRV3F')));
   });
 
-  it('returns null until a file is chosen, or when it holds no Base32', () => {
+  it('keeps missing and whitespace-only file input idle', () => {
     expect(
       run(state({ mode: 'decode', source: 'file', file: null })),
     ).toBeNull();
-    expect(run(fromFile(''))).toBeNull();
+    expect(run(fromFile('', { checksum: true }))).toMatchObject({
+      ok: false,
+      name: 'InvalidCheckSymbolError',
+    });
     expect(run(fromFile(' \r\n\t'))).toBeNull();
   });
 

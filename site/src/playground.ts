@@ -87,7 +87,7 @@ function parseInput(
 
   if (format === 'file') {
     const { file } = state;
-    if (file === null || file.bytes.length === 0) {
+    if (file === null) {
       return null;
     }
     return file.bytes.length > MAX_FILE_BYTES
@@ -167,12 +167,16 @@ export function convertFile(
     : formatBytes(Buffer.from(bytes), to);
 }
 
+export function spacedHex(hex: string): string {
+  return hex.replace(/(..)(?!$)/g, '$1 ');
+}
+
 function formatBytes(bytes: Buffer, to: PlaygroundState['format']): string {
   if (bytes.length === 0 || to === 'file') {
     return '';
   }
   if (to === 'hex') {
-    return (bytes.toString('hex').toUpperCase().match(/../g) ?? []).join(' ');
+    return spacedHex(bytes.toString('hex').toUpperCase());
   }
   if (to === 'number') {
     // A leading zero byte would be lost, changing the encoded output.
@@ -252,6 +256,12 @@ export function decodeInput(state: PlaygroundState): string | null {
   return text !== null && state.source === 'file' ? text.trim() : text;
 }
 
+function hasDecodeInput(state: PlaygroundState, input: string): boolean {
+  return (
+    input !== '' || (state.source === 'file' && state.file?.bytes.length === 0)
+  );
+}
+
 function decode(state: PlaygroundState): RunResult | null {
   const source = readSource(state);
   if (source === null) {
@@ -262,7 +272,7 @@ function decode(state: PlaygroundState): RunResult | null {
   }
   const fromFile = state.source === 'file';
   const input = fromFile ? source.text.trim() : source.text;
-  if (input === '') {
+  if (!hasDecodeInput(state, input)) {
     return null;
   }
 
@@ -312,6 +322,16 @@ function decode(state: PlaygroundState): RunResult | null {
   }
 }
 
+/** Count Unicode code points up to a UTF-16 boundary without copying the prefix. */
+export function characterCount(text: string, end = text.length): number {
+  let count = 0;
+  for (let i = 0; i < end; i++) {
+    if ((text.codePointAt(i) as number) > 0xffff) i++;
+    count++;
+  }
+  return count;
+}
+
 const EXCERPT_CONTEXT = 20;
 
 /**
@@ -328,15 +348,21 @@ export function errorExcerpt(
     input[highlight.end] === '\n'
       ? highlight.end + 1
       : highlight.end;
-  const before = Array.from(input.slice(0, highlight.start));
-  const after = Array.from(input.slice(end));
-  const keptBefore = before.slice(-EXCERPT_CONTEXT).join('');
-  const keptAfter = after.slice(0, EXCERPT_CONTEXT).join('');
+  // Two UTF-16 units per code point suffice even when the whole excerpt is astral.
+  const window = 2 * EXCERPT_CONTEXT;
+  const before = Array.from(
+    input.slice(Math.max(0, highlight.start - window), highlight.start),
+  )
+    .slice(-EXCERPT_CONTEXT)
+    .join('');
+  const after = Array.from(input.slice(end, end + window))
+    .slice(0, EXCERPT_CONTEXT)
+    .join('');
   return {
-    before: before.length > EXCERPT_CONTEXT ? `…${keptBefore}` : keptBefore,
+    before: before.length < highlight.start ? `…${before}` : before,
     mark: input.slice(highlight.start, end),
-    after: after.length > EXCERPT_CONTEXT ? `${keptAfter}…` : keptAfter,
-    position: before.length + 1,
+    after: end + after.length < input.length ? `${after}…` : after,
+    position: characterCount(input, highlight.start) + 1,
   };
 }
 
@@ -410,7 +436,7 @@ export function snippet(state: PlaygroundState): string | null {
 
   if (state.mode === 'decode') {
     const input = decodeInput(state);
-    if (input === null || input === '') {
+    if (input === null || !hasDecodeInput(state, input)) {
       return null;
     }
     const argument =

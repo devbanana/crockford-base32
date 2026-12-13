@@ -12,6 +12,7 @@ import {
   startCursor,
 } from './explorer';
 import {
+  characterCount,
   convertFile,
   convertInput,
   downloadName,
@@ -22,6 +23,7 @@ import {
   RunResult,
   snippet,
   sourceText,
+  spacedHex,
   switchMode,
   toHash,
   whitespaceName,
@@ -676,62 +678,100 @@ function hexBytes(hex: string): Uint8Array {
   return bytes;
 }
 
-// Results longer than the bit explorer's limit show only a preview: millions
-// of characters would freeze the page and take minutes to hear. Copy and
-// Download still get everything. 200 symbols hold 1,000 bits, or 125 bytes.
-const PREVIEW_CHARS = MAX_SYMBOLS;
-const PREVIEW_BYTES = (MAX_SYMBOLS * 5) / 8;
-
-function isLarge(text: string): boolean {
-  return text.length > PREVIEW_CHARS;
-}
-
-/** The number of characters, counting a surrogate pair once. */
-function characterCount(text: string): number {
-  let count = text.length;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code >= 0xd800 && code <= 0xdbff) count--;
-  }
-  return count;
-}
+// Keep the decimal display threshold independent of the available preview width.
+const MAX_INTEGER_BYTES = 125;
+const PREVIEW_LINES = 4;
+// Bound layout work even for long runs of combining or zero-width characters.
+const MAX_PREVIEW_UNITS = 4096;
+const previewLayouts: (() => void)[] = [];
 
 function count(n: number, unit: string): string {
   return `${n.toLocaleString()} ${n === 1 ? unit : `${unit}s`}`;
 }
 
-function previewNote(rest: number, unit: string): HTMLElement {
-  return el(
-    'span',
-    { className: 'preview-note' },
-    `… (+${count(rest, `more ${unit}`)})`,
-  );
+function preview(
+  value: string,
+  kind: 'encoded' | 'hex' | 'text' | 'canonical',
+): Node[] {
+  const hex = kind === 'hex';
+  const total = hex
+    ? value.length / 2
+    : kind === 'text'
+    ? characterCount(value)
+    : value.length;
+  const limit = Math.min(total, MAX_PREVIEW_UNITS);
+  // Only decoded text can contain surrogate pairs. Index its small prefix by code point.
+  const chars =
+    kind === 'text'
+      ? Array.from(value.slice(0, 2 * limit)).slice(0, limit)
+      : null;
+  const sample = hex
+    ? spacedHex(value.slice(0, 2 * limit))
+    : value.slice(0, limit);
+  function prefix(n: number): string {
+    if (chars !== null) return chars.slice(0, n).join('');
+    return sample.slice(0, hex ? Math.max(0, 3 * n - 1) : n);
+  }
+
+  const data = el(kind === 'encoded' ? 'output' : 'span');
+  const shown = document.createTextNode('');
+  const probe = el('span', { className: 'preview-measure' });
+  probe.setAttribute('aria-hidden', 'true');
+  const note = el('span', { className: 'preview-note', hidden: true });
+  data.append(shown);
+  previewLayouts.push(() => {
+    data.className =
+      kind === 'encoded' && total <= MAX_SYMBOLS ? 'encoded' : 'preview';
+    data.append(probe);
+    const fits = (n: number) => {
+      probe.textContent = prefix(n);
+      const lineHeight = parseFloat(getComputedStyle(data).lineHeight);
+      return (
+        probe.getBoundingClientRect().height <= PREVIEW_LINES * lineHeight + 0.5
+      );
+    };
+    // Keep short encodings in headline type while the whole value fits.
+    let fitsAll = fits(limit);
+    if (!fitsAll && data.className === 'encoded') {
+      data.className = 'preview';
+      fitsAll = fits(limit);
+    }
+    let n = limit;
+    if (!fitsAll) {
+      let low = 0;
+      let high = limit - 1;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (fits(mid)) low = mid;
+        else high = mid - 1;
+      }
+      n = low;
+    }
+    probe.remove();
+    const text = prefix(n);
+    if (shown.data !== text) shown.data = text;
+    const rest = total - n;
+    const message = rest
+      ? `… (+${count(rest, hex ? 'more byte' : 'more character')})`
+      : '';
+    if (note.textContent !== message) note.textContent = message;
+    note.hidden = rest === 0;
+  });
+  return [data, note];
 }
 
-function preview(text: string): Node[] {
-  if (!isLarge(text)) return [document.createTextNode(text)];
-  const total = characterCount(text);
-  if (total <= PREVIEW_CHARS) return [document.createTextNode(text)];
-  const shown = Array.from(text.slice(0, 2 * PREVIEW_CHARS))
-    .slice(0, PREVIEW_CHARS)
-    .join('');
-  return [
-    document.createTextNode(shown),
-    previewNote(total - PREVIEW_CHARS, 'character'),
-  ];
+let previewWidth = 0;
+function fitPreviews(): void {
+  previewWidth = resultEl.clientWidth;
+  for (const layout of previewLayouts) layout();
 }
 
-/** Hex as spaced byte pairs, previewing the first PREVIEW_BYTES bytes. */
-function previewHex(hex: string): Node[] {
-  const total = hex.length / 2;
-  const spaced = hex.slice(0, 2 * PREVIEW_BYTES).replace(/(..)(?!$)/g, '$1 ');
-  return total <= PREVIEW_BYTES
-    ? [document.createTextNode(spaced)]
-    : [
-        document.createTextNode(spaced),
-        previewNote(total - PREVIEW_BYTES, 'byte'),
-      ];
-}
+// A scrollbar can change the column width without resizing the window.
+new ResizeObserver(() => {
+  if (resultEl.clientWidth !== previewWidth) fitPreviews();
+}).observe(resultEl);
+window.addEventListener('resize', fitPreviews);
+document.fonts.addEventListener('loadingdone', fitPreviews);
 
 function resultHead(summary: string, ...actions: Node[]): HTMLElement {
   return el(
@@ -761,20 +801,19 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
   ]);
   if (key === renderedKey) return;
   renderedKey = key;
+  previewLayouts.length = 0;
   resultEl.replaceChildren();
 
   if (result === null) {
     const message =
       state.mode === 'encode'
         ? state.format === 'file'
-          ? state.file === null
-            ? 'Choose a file above to see it encoded.'
-            : 'This file is empty, so it encodes to an empty string.'
+          ? 'Choose a file above to see it encoded.'
           : 'Type something above to see it encoded.'
         : state.source === 'file'
         ? state.file === null
           ? 'Choose a Base32 file above to decode it.'
-          : 'This file is empty and contains no Base32 text to decode.'
+          : 'This file contains no Base32 text to decode.'
         : 'Type or paste a Base32 string above to decode it.';
     resultEl.append(el('p', { className: 'empty' }, message));
     return;
@@ -834,9 +873,7 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
   }
 
   if (result.mode === 'encode') {
-    const characters = count(characterCount(result.output), 'character');
-    const large = isLarge(result.output);
-    const [shown, ...note] = preview(result.output);
+    const characters = count(result.output.length, 'character');
     resultEl.append(
       resultHead(
         characters,
@@ -848,10 +885,9 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
           'text/plain',
         ),
       ),
-      // Short output is the headline; long output reads as data.
-      el('output', { className: large ? 'preview' : 'encoded' }, shown),
-      ...note,
+      ...preview(result.output, 'encoded'),
     );
+    fitPreviews();
     return;
   }
 
@@ -872,16 +908,19 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
     el(
       'dl',
       { className: 'facts' },
-      ...(result.text === null ? [] : fact('Text', preview(result.text))),
-      ...fact('Hex', previewHex(result.hex)),
-      ...(result.number !== null && result.byteLength <= PREVIEW_BYTES
+      ...(result.text === null
+        ? []
+        : fact('Text', preview(result.text, 'text'))),
+      ...fact('Hex', preview(result.hex, 'hex')),
+      ...(result.number !== null && result.byteLength <= MAX_INTEGER_BYTES
         ? fact('Integer', [document.createTextNode(result.number)])
         : []),
       ...(result.canonical === null
         ? []
-        : fact('Canonical form', preview(result.canonical))),
+        : fact('Canonical form', preview(result.canonical, 'canonical'))),
     ),
   );
+  fitPreviews();
 }
 
 function renderControls(state: PlaygroundState): void {
