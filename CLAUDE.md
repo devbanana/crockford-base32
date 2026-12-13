@@ -52,6 +52,7 @@ The implementation lives in `src/index.ts`: a static class `CrockfordBase32` plu
 - `decode(input: string, options?: { variant?, checksum?, strict?, asNumber? }): Buffer | bigint` - Decodes to a Buffer, or a bigint with `asNumber: true`
 - `isValid(input: unknown, options?: { variant?, checksum?, strict? }): boolean` - Whether `decode()` would succeed with the same options. Returns `false` for `CrockfordBase32Error`s and non-string input; rethrows anything else (API misuse)
 - `canonicalize(input: string, options?: { checksum?, strict? }): string` - `encode(decode(input))`: the canonical string for the decoded bytes. Crockford-only; `ulid` is a type error and throws
+- `createEncoder(options?: { checksum? }): CrockfordBase32Encoder` and `createDecoder(options?: { checksum?, strict? }): CrockfordBase32Decoder` - incremental encoding and decoding for data too large for one string. `update(chunk)` returns the output the chunk completes; `finish()` returns the rest, validates the end of the input, and resets. The encoder takes `Uint8Array` and returns strings; the decoder takes strings and returns plain `Uint8Array`s (not Buffers, with v3's browser support in mind). Crockford-only; `ulid` is a type error and throws
 
 Options:
 - `variant`: `'crockford'` (default) or `'ulid'` (ULID-compatible modulo-style algorithm). `checksum` and `strict` are crockford-only: combining either with `ulid` is a type error and throws at runtime, even when set to `false`.
@@ -59,6 +60,8 @@ Options:
 - `strict` (decode only): accept only canonical input, exactly what `encode()` would produce aside from the usual case, hyphen, and `I`/`L`/`O` normalization. Rejects non-zero padding bits and impossible lengths.
 
 ### Algorithm Details
+
+**Shared core**: `encode()` and `decode()` (crockford variant) and the incremental encoder and decoder all run on the module-level `encodeChunk()` and `decodeChunk()`, which carry partial bits, the running checksum, and the input offset in a state object between chunks. `encode()`/`decode()` are a single chunk with `final: true`. Without `final`, `decodeChunk()` holds back input only the end can settle (with `checksum`, the last non-hyphen character, plus its high surrogate if it is a low surrogate; without, a trailing high surrogate) in `state.carry`. Tests in `src/incremental.spec.ts` check that every way of splitting the input matches `encode()`/`decode()`, errors included.
 
 **Encoding**: Processes input as a stream of bits, reading 5 bits at a time and mapping to the 32-character alphabet (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`). Note that the alphabet excludes I, L, O, and U to avoid confusion.
 

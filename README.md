@@ -319,6 +319,79 @@ supports only the default `crockford` variant: `{ variant: 'ulid' }` is
 rejected at both the type level and runtime, because re-encoding through the
 `ulid` variant does not preserve the input's length.
 
+## Large data
+
+`encode()` returns one string, and JavaScript engines cap string length
+(about 512 MiB in V8, or roughly 320 MiB of input). For data that large, or
+data that arrives in pieces, encode and decode a chunk at a time:
+
+```javascript
+const encoder = CrockfordBase32.createEncoder({ checksum: true });
+let encoded = '';
+for (const chunk of chunks) {
+  encoded += encoder.update(chunk); // takes a Uint8Array, returns a string
+}
+encoded += encoder.finish(); // the last symbol and the check symbol
+
+const decoder = CrockfordBase32.createDecoder({ checksum: true, strict: true });
+const parts = [decoder.update('EDQPTS-90EDT7'), decoder.update('-4TBECW')];
+parts.push(decoder.finish()); // validates the end of the input
+```
+
+Joining the pieces gives exactly what `encode()` and `decode()` return for the
+whole input, and chunks can be cut anywhere. The encoder takes `checksum`; the
+decoder takes `checksum` and `strict`. Both support only the default
+`crockford` variant, since a ULID's padding depends on the input's total
+length.
+
+The decoder returns plain `Uint8Array`s rather than `Buffer`s. It throws the
+same errors as `decode()`, as soon as it sees them, and
+`InvalidCharacterError.index` counts from the start of the whole input. With
+`checksum`, it holds back the last character it has seen until the next call,
+because only the end of the input shows whether that character is the check
+symbol. `finish()` resets the encoder or decoder for new input, and so does any
+error.
+
+Since nothing is held in memory but the current chunk, size is unlimited when
+reading from and writing to streams. With Node.js streams:
+
+```javascript
+const fs = require('fs');
+const { pipeline } = require('stream/promises');
+
+await pipeline(
+  fs.createReadStream('input.bin'),
+  async function* (source) {
+    const encoder = CrockfordBase32.createEncoder();
+    for await (const chunk of source) yield encoder.update(chunk);
+    yield encoder.finish();
+  },
+  fs.createWriteStream('input.b32'),
+);
+
+await pipeline(
+  fs.createReadStream('input.b32', { encoding: 'utf8' }),
+  async function* (source) {
+    const decoder = CrockfordBase32.createDecoder();
+    for await (const chunk of source) yield decoder.update(chunk);
+    yield decoder.finish();
+  },
+  fs.createWriteStream('output.bin'),
+);
+```
+
+Or with web streams, in browsers and Node.js 18 and later:
+
+```javascript
+const encoder = CrockfordBase32.createEncoder();
+const encodeStream = new TransformStream({
+  transform: (chunk, controller) => controller.enqueue(encoder.update(chunk)),
+  flush: controller => controller.enqueue(encoder.finish()),
+});
+
+await file.stream().pipeThrough(encodeStream).pipeTo(destination);
+```
+
 ## Errors
 
 Every error `decode()` or `canonicalize()` throws for malformed input extends the exported

@@ -24,6 +24,15 @@ type DecodeAsNumberOptions = {
 type DecodeAsBufferOptions = {
   asNumber?: false;
 } & VariantWithChecksumAndStrict;
+type EncoderOptions = {
+  variant?: 'crockford';
+  checksum?: boolean;
+};
+type DecoderOptions = {
+  variant?: 'crockford';
+  checksum?: boolean;
+  strict?: boolean;
+};
 type CanonicalizeOptions = {
   variant?: 'crockford';
   checksum?: boolean;
@@ -89,6 +98,453 @@ function typedArrayName(value: unknown): string | undefined {
   return typedArrayTag.get.call(value);
 }
 
+const typedArrayLength = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype) as object,
+  'length',
+) as { get: (this: Uint8Array) => number };
+
+/**
+ * Normalizes input for decoding:
+ * 1. Translate ASCII letters to uppercase
+ * 2. Translate I, L, and O to valid base 32 characters
+ * 3. Remove all hyphens
+ *
+ * Every step but the last maps one UTF-16 unit to one unit, so a unit's
+ * position in the result maps back to the original by skipping hyphens.
+ * Callers walk the result by unit, not by code point: removing a hyphen can
+ * put two lone surrogates side by side, and iterating by code point would
+ * pair them. Any surrogate unit is invalid, so the walk stops at the first
+ * one and the error is built from the original.
+ */
+function normalize(original: string): string {
+  // For all-ASCII input, toUpperCase() touches only a-z, and the native
+  // call is far faster than a regex callback. Anything with non-ASCII
+  // characters takes the slow path so that characters Unicode would
+  // case-fold into the alphabet (ß, ı, ſ) stay as typed and get rejected.
+  const upper = nonAscii.test(original)
+    ? original.replace(/[a-z]+/g, letters => letters.toUpperCase())
+    : original.toUpperCase();
+  return upper.replace(/O/g, '0').replace(/[IL]/g, '1').replace(/-+/g, '');
+}
+
+/** Maps a unit position in the hyphen-free input back to `original`. */
+function originalIndex(original: string, position: number): number {
+  let remaining = position;
+  for (let index = 0; ; index++) {
+    if (original.charAt(index) !== '-') {
+      if (remaining === 0) {
+        return index;
+      }
+      remaining--;
+    }
+  }
+}
+
+/**
+ * Builds the error for the invalid unit at `position` in the normalized
+ * (hyphen-free) input, reporting the character as it appears in
+ * `original`. `offset` is the UTF-16 offset of `original` in the whole
+ * input. Only the throw path pays for mapping the position back.
+ */
+function invalidCharacter(
+  original: string,
+  position: number,
+  offset = 0,
+): InvalidCharacterError {
+  const index = originalIndex(original, position);
+  // The walk stops at the first surrogate unit, so a valid pair is always
+  // reached at its high half and codePointAt returns it whole. A lone
+  // surrogate comes back alone.
+  const character = String.fromCodePoint(original.codePointAt(index) as number);
+  return new InvalidCharacterError(character, offset + index);
+}
+
+/** What an encode carries from one chunk of input to the next. */
+interface EncoderState {
+  readonly checksum: boolean;
+  /** Bits read but not yet written, the low `bitsRead` bits of `bits`. */
+  bitsRead: number;
+  bits: number;
+  /** The input so far as a big-endian integer, mod 37. */
+  acc: number;
+}
+
+function encoderState(checksum: boolean): EncoderState {
+  return { checksum, bitsRead: 0, bits: 0, acc: 0 };
+}
+
+/**
+ * Encodes the first `length` bytes of `bytes`, leaving bits that do not fill
+ * a symbol in `state`. With `final`, also writes those bits, zero-padded,
+ * and the check symbol.
+ */
+function encodeChunk(
+  state: EncoderState,
+  bytes: Uint8Array,
+  length: number,
+  final: boolean,
+): string {
+  // The output length is known up front, so write character codes straight
+  // into a preallocated buffer. Growing an array with push() fails past
+  // ~112M entries in V8 (about 67 MiB of input).
+  const totalBits = state.bitsRead + length * 8;
+  const symbols = final ? Math.ceil(totalBits / 5) : Math.floor(totalBits / 5);
+  const output = Buffer.allocUnsafe(
+    symbols + (final && state.checksum ? 1 : 0),
+  );
+  let position = 0;
+  let bitsRead = state.bitsRead;
+  let bits = state.bits;
+
+  for (let index = 0; index < length; index++) {
+    // Add current byte to start of buffer
+    bits = (bits << 8) | bytes[index];
+    bitsRead += 8;
+
+    while (bitsRead >= 5) {
+      output[position++] = alphabet[(bits >>> (bitsRead - 5)) & 0x1f];
+      bitsRead -= 5;
+    }
+  }
+
+  if (state.checksum) {
+    // Fold byte-by-byte to avoid materializing a bigint; acc stays < 37 so
+    // (acc * 256 + byte) fits comfortably in a JS number.
+    let acc = state.acc;
+    for (let index = 0; index < length; index++) {
+      acc = (acc * 256 + bytes[index]) % 37;
+    }
+    state.acc = acc;
+  }
+
+  if (final) {
+    if (bitsRead > 0) {
+      output[position++] = alphabet[(bits << (5 - bitsRead)) & 0x1f];
+    }
+    if (state.checksum) {
+      output[position] = checkAlphabet[state.acc];
+    }
+  }
+
+  state.bitsRead = bitsRead;
+  state.bits = bits & 0x0f;
+  return output.toString('latin1');
+}
+
+/** What a decode carries from one chunk of input to the next. */
+interface DecoderState {
+  readonly checksum: boolean;
+  readonly strict: boolean;
+  /** Bits of the next byte, left-aligned in `bits`. */
+  bitsRead: number;
+  bits: number;
+  /** The output so far as a big-endian integer, mod 37. */
+  acc: number;
+  /** UTF-16 offset of `carry` in the whole input. */
+  offset: number;
+  /** Input held back to be decoded with the next chunk. */
+  carry: string;
+}
+
+function decoderState(checksum: boolean, strict: boolean): DecoderState {
+  return {
+    checksum,
+    strict,
+    bitsRead: 0,
+    bits: 0,
+    acc: 0,
+    offset: 0,
+    carry: '',
+  };
+}
+
+/**
+ * Decodes `original` (whose normalized form is `normalized`), leaving bits
+ * that do not fill a byte in `state`. Without `final`, input that only the
+ * end of the input can settle is kept in `state.carry` instead. With
+ * `final`, also validates the end of the input and the check symbol.
+ */
+function decodeChunk<T extends Uint8Array>(
+  state: DecoderState,
+  original: string,
+  normalized: string,
+  final: boolean,
+  allocate: (size: number) => T,
+): T {
+  let dataLength = normalized.length;
+  let cut = original.length;
+  let providedCheck: string | null = null;
+
+  if (!final) {
+    if (state.checksum) {
+      // The last character might be the check symbol, which only the end of
+      // the input can tell. Hold it back, with any hyphens after it. If it is
+      // the low half of a surrogate pair, hold back the high half too, so an
+      // astral check symbol is reported whole.
+      let last = original.length - 1;
+      while (last >= 0 && original.charAt(last) === '-') {
+        last--;
+      }
+      if (last >= 0) {
+        cut = last;
+        dataLength--;
+        if (
+          /[\uDC00-\uDFFF]/.test(original.charAt(last)) &&
+          /[\uD800-\uDBFF]/.test(original.charAt(last - 1))
+        ) {
+          cut--;
+          dataLength--;
+        }
+      }
+    } else if (/[\uD800-\uDBFF]/.test(original.charAt(cut - 1))) {
+      // A high surrogate at the end may pair with the next chunk. It is
+      // invalid either way; holding it back reports the character whole.
+      cut--;
+      dataLength--;
+    }
+  } else if (state.checksum) {
+    if (dataLength === 0) {
+      throw new InvalidCheckSymbolError(
+        'Cannot validate checksum: input is empty',
+      );
+    }
+
+    const last = normalized.charAt(dataLength - 1);
+    if (checkSymbols.indexOf(last) === -1) {
+      // Report the whole character as typed: an astral character whose
+      // halves are adjacent in the original input, never two halves that
+      // only met when a hyphen was removed.
+      const index = originalIndex(original, dataLength - 1);
+      const start =
+        /[\uDC00-\uDFFF]/.test(original.charAt(index)) &&
+        /[\uD800-\uDBFF]/.test(original.charAt(index - 1))
+          ? index - 1
+          : index;
+      const character = original.slice(start, index + 1);
+      throw new InvalidCheckSymbolError(
+        `Invalid check symbol: ${character}`,
+        character,
+      );
+    }
+
+    providedCheck = last;
+    dataLength--;
+  }
+
+  // Every 8 bits of input make a byte. At the end, a trailing partial byte
+  // gets a slot too, though it is only kept if it carries data (see below).
+  // Writing into a preallocated buffer avoids the array growth limit that
+  // push() hits.
+  const totalBits = state.bitsRead + dataLength * 5;
+  const output = allocate(
+    final ? Math.ceil(totalBits / 8) : Math.floor(totalBits / 8),
+  );
+  let written = 0;
+  let bitsRead = state.bitsRead;
+  let bits = state.bits;
+
+  for (let position = 0; position < dataLength; position++) {
+    const byte = characters.indexOf(normalized.charAt(position));
+    if (byte === -1) {
+      throw invalidCharacter(original, position, state.offset);
+    }
+
+    bitsRead += 5;
+
+    if (bitsRead >= 8) {
+      bitsRead -= 8;
+      output[written++] = bits | (byte >> bitsRead);
+      bits = (byte << (8 - bitsRead)) & 0xff;
+    } else {
+      bits |= byte << (8 - bitsRead);
+    }
+  }
+
+  if (final) {
+    // The encoder never leaves a whole character unpaired and always zeroes
+    // its padding bits, so anything else could not have come from it.
+    if (state.strict && (bitsRead >= 5 || bits !== 0)) {
+      throw new NonCanonicalInputError(
+        bitsRead >= 5
+          ? 'Non-canonical input: invalid data length'
+          : 'Non-canonical input: padding bits are not zero',
+      );
+    }
+
+    if (bitsRead > 0) {
+      // Fill the trailing slot either way, so no uninitialized memory is
+      // left in the allocation. When it is dropped below, bits is zero.
+      output[written] = bits;
+      // Keep a trailing partial byte when it carries data: either bits are
+      // non-zero, or a whole character (>= 5 bits) went unpaired and so
+      // cannot be canonical zero padding.
+      if (bits > 0 || bitsRead >= 5) {
+        written++;
+      }
+    }
+  }
+
+  if (state.checksum) {
+    let acc = state.acc;
+    for (let index = 0; index < written; index++) {
+      acc = (acc * 256 + output[index]) % 37;
+    }
+    state.acc = acc;
+
+    if (providedCheck !== null) {
+      const computedCheck = checkSymbols.charAt(acc);
+      if (providedCheck !== computedCheck) {
+        throw new InvalidChecksumError(
+          `Checksum mismatch: expected '${computedCheck}' but found '${providedCheck}'`,
+        );
+      }
+    }
+  }
+
+  state.bitsRead = bitsRead;
+  state.bits = bits;
+  state.offset += cut;
+  state.carry = original.slice(cut);
+
+  return written === output.length
+    ? output
+    : (output.subarray(0, written) as T);
+}
+
+/**
+ * Encodes bytes to Crockford Base32 a chunk at a time, for data too large to
+ * hold, or to encode, all at once. Concatenating what {@link update} and
+ * {@link finish} return gives exactly what `CrockfordBase32.encode()` returns
+ * for all the chunks joined together. Only the crockford variant is
+ * supported: a ULID's leading padding depends on the total input length.
+ *
+ * {@link finish} resets the encoder, so it can then encode new input. So does
+ * any error.
+ */
+export class CrockfordBase32Encoder {
+  private readonly checksum: boolean;
+  private state: EncoderState;
+
+  constructor(options?: EncoderOptions) {
+    // The type forbids this; guard for callers that bypass it.
+    if ((options?.variant as string | undefined) === 'ulid') {
+      throw new Error(
+        'Incremental encoding is not supported with the ulid variant',
+      );
+    }
+    this.checksum = options?.checksum ?? false;
+    this.state = encoderState(this.checksum);
+  }
+
+  /**
+   * Encodes the next chunk of input. Returns the symbols it completes, which
+   * can be empty: up to four bits wait for the next chunk.
+   */
+  update(chunk: Uint8Array): string {
+    // See CrockfordBase32.encode() on why this is not instanceof.
+    if (typedArrayName(chunk) !== 'Uint8Array') {
+      this.reset();
+      throw new TypeError('Input must be a Uint8Array');
+    }
+    // The intrinsic getter cannot be overridden by a subclass.
+    return encodeChunk(
+      this.state,
+      chunk,
+      typedArrayLength.get.call(chunk),
+      false,
+    );
+  }
+
+  /**
+   * Ends the input. Returns the last symbol, if bits are left over, and the
+   * check symbol when `checksum` is set.
+   */
+  finish(): string {
+    const output = encodeChunk(this.state, new Uint8Array(0), 0, true);
+    this.reset();
+    return output;
+  }
+
+  private reset(): void {
+    this.state = encoderState(this.checksum);
+  }
+}
+
+/**
+ * Decodes Crockford Base32 a chunk at a time, for input too large to hold,
+ * or to decode, all at once. Chunks may split the input anywhere, even
+ * between the halves of a surrogate pair. Concatenating what {@link update}
+ * and {@link finish} return gives the bytes `CrockfordBase32.decode()`
+ * returns for all the chunks joined together. Only the crockford variant is
+ * supported.
+ *
+ * Errors are the same as `decode()`'s, and `InvalidCharacterError.index`
+ * counts from the start of the whole input. Each error is thrown by the call
+ * that first sees it, so input with more than one problem may report a
+ * different one than `decode()` would. With `checksum`, the last character
+ * seen is held back until the next call, since only the end of the input
+ * shows whether it is the check symbol.
+ *
+ * {@link finish} resets the decoder, so it can then decode new input. So does
+ * any error.
+ */
+export class CrockfordBase32Decoder {
+  private readonly checksum: boolean;
+  private readonly strict: boolean;
+  private state: DecoderState;
+
+  constructor(options?: DecoderOptions) {
+    // The type forbids this; guard for callers that bypass it.
+    if ((options?.variant as string | undefined) === 'ulid') {
+      throw new Error(
+        'Incremental decoding is not supported with the ulid variant',
+      );
+    }
+    this.checksum = options?.checksum ?? false;
+    this.strict = options?.strict ?? false;
+    this.state = decoderState(this.checksum, this.strict);
+  }
+
+  /**
+   * Decodes the next chunk of input. Returns the bytes it completes, which
+   * can be empty: bits that do not fill a byte wait for the next chunk.
+   */
+  update(chunk: string): Uint8Array {
+    if (typeof chunk !== 'string') {
+      this.reset();
+      throw new TypeError('Input must be a string');
+    }
+    return this.decode(chunk, false);
+  }
+
+  /** Ends the input, validating it, and returns any remaining bytes. */
+  finish(): Uint8Array {
+    const output = this.decode('', true);
+    this.reset();
+    return output;
+  }
+
+  private decode(chunk: string, final: boolean): Uint8Array {
+    const original = this.state.carry + chunk;
+    try {
+      return decodeChunk(
+        this.state,
+        original,
+        normalize(original),
+        final,
+        size => new Uint8Array(size),
+      );
+    } catch (error) {
+      this.reset();
+      throw error;
+    }
+  }
+
+  private reset(): void {
+    this.state = decoderState(this.checksum, this.strict);
+  }
+}
+
 /**
  * An implementation of the Crockford Base32 algorithm.
  *
@@ -123,52 +579,17 @@ export class CrockfordBase32 {
       return this.encodeUlid(bytes);
     }
 
-    // The output length is known up front, so write character codes straight
-    // into a preallocated buffer. Growing an array with push() fails past
-    // ~112M entries in V8 (about 67 MiB of input).
-    const length = bytes.length;
-    const symbols = Math.ceil((length * 8) / 5);
-    const output = Buffer.allocUnsafe(symbols + (checksum ? 1 : 0));
-    let position = 0;
-    let bitsRead = 0;
-    let buffer = 0;
-
-    for (let index = 0; index < length; index++) {
-      // Add current byte to start of buffer
-      buffer = (buffer << 8) | bytes[index];
-      bitsRead += 8;
-
-      while (bitsRead >= 5) {
-        output[position++] = alphabet[(buffer >>> (bitsRead - 5)) & 0x1f];
-        bitsRead -= 5;
-      }
-    }
-
-    if (bitsRead > 0) {
-      output[position++] = alphabet[(buffer << (5 - bitsRead)) & 0x1f];
-    }
-
-    if (checksum) {
-      output[position] = checkAlphabet[this.checksumValue(bytes, length)];
-    }
-
-    return output.toString('latin1');
+    return encodeChunk(encoderState(checksum), bytes, bytes.length, true);
   }
 
-  /**
-   * Returns the check value of the first `length` bytes read as a big-endian
-   * integer (excluding encoding padding bits), as an index into the check
-   * symbol alphabet.
-   */
-  private static checksumValue(bytes: Uint8Array, length: number): number {
-    // Fold byte-by-byte to avoid materializing a bigint; acc stays < 37 so
-    // (acc * 256 + byte) fits comfortably in a JS number.
-    let acc = 0;
-    for (let index = 0; index < length; index++) {
-      acc = (acc * 256 + bytes[index]) % 37;
-    }
+  /** Returns an encoder that takes its input a chunk at a time. */
+  static createEncoder(options?: EncoderOptions): CrockfordBase32Encoder {
+    return new CrockfordBase32Encoder(options);
+  }
 
-    return acc;
+  /** Returns a decoder that takes its input a chunk at a time. */
+  static createDecoder(options?: DecoderOptions): CrockfordBase32Decoder {
+    return new CrockfordBase32Decoder(options);
   }
 
   static decode(input: string, options: DecodeAsNumberOptions): bigint;
@@ -177,27 +598,8 @@ export class CrockfordBase32 {
     input: string,
     options?: DecodeAsNumberOptions | DecodeAsBufferOptions,
   ): bigint | Buffer {
-    // 1. Translate ASCII letters to uppercase
-    // 2. Translate I, L, and O to valid base 32 characters
-    // 3. Remove all hyphens
-    // Every step but the last maps one UTF-16 unit to one unit, so a unit's
-    // position in `normalized` maps back to `original` by skipping hyphens.
-    // Callers walk `normalized` by unit, not by code point: removing a hyphen
-    // can put two lone surrogates side by side, and iterating by code point
-    // would pair them. Any surrogate unit is invalid, so the walk stops at
-    // the first one and the error is built from `original`.
     const original = input;
-    // For all-ASCII input, toUpperCase() touches only a-z, and the native
-    // call is far faster than a regex callback. Anything with non-ASCII
-    // characters takes the slow path so that characters Unicode would
-    // case-fold into the alphabet (ß, ı, ſ) stay as typed and get rejected.
-    const upper = nonAscii.test(original)
-      ? original.replace(/[a-z]+/g, letters => letters.toUpperCase())
-      : original.toUpperCase();
-    const normalized = upper
-      .replace(/O/g, '0')
-      .replace(/[IL]/g, '1')
-      .replace(/-+/g, '');
+    const normalized = normalize(original);
 
     const variant = options?.variant ?? 'crockford';
     const checksum = options?.checksum ?? false;
@@ -212,97 +614,13 @@ export class CrockfordBase32 {
       return this.decodeUlid(normalized, original, options);
     }
 
-    let providedCheck: string | null = null;
-    let dataLength = normalized.length;
-    if (checksum) {
-      if (dataLength === 0) {
-        throw new InvalidCheckSymbolError(
-          'Cannot validate checksum: input is empty',
-        );
-      }
-
-      const last = normalized.charAt(dataLength - 1);
-      if (checkSymbols.indexOf(last) === -1) {
-        // Report the whole character as typed: an astral character whose
-        // halves are adjacent in the original input, never two halves that
-        // only met when a hyphen was removed.
-        const index = this.originalIndex(original, dataLength - 1);
-        const start =
-          /[\uDC00-\uDFFF]/.test(original.charAt(index)) &&
-          /[\uD800-\uDBFF]/.test(original.charAt(index - 1))
-            ? index - 1
-            : index;
-        const character = original.slice(start, index + 1);
-        throw new InvalidCheckSymbolError(
-          `Invalid check symbol: ${character}`,
-          character,
-        );
-      }
-
-      providedCheck = last;
-      dataLength--;
-    }
-
-    // Every 8 bits of input make a byte; a trailing partial byte gets a slot
-    // too, though it is only kept if it carries data (see below). Writing into
-    // a preallocated buffer avoids the array growth limit that push() hits.
-    const output = Buffer.allocUnsafe(Math.ceil((dataLength * 5) / 8));
-    let written = 0;
-    let bitsRead = 0;
-    let buffer = 0;
-
-    for (let position = 0; position < dataLength; position++) {
-      const byte = characters.indexOf(normalized.charAt(position));
-      if (byte === -1) {
-        throw this.invalidCharacter(original, position);
-      }
-
-      bitsRead += 5;
-
-      if (bitsRead >= 8) {
-        bitsRead -= 8;
-        output[written++] = buffer | (byte >> bitsRead);
-        buffer = (byte << (8 - bitsRead)) & 0xff;
-      } else {
-        buffer |= byte << (8 - bitsRead);
-      }
-    }
-
-    // The encoder never leaves a whole character unpaired and always zeroes
-    // its padding bits, so anything else could not have come from it.
-    if (options?.strict === true && (bitsRead >= 5 || buffer !== 0)) {
-      throw new NonCanonicalInputError(
-        bitsRead >= 5
-          ? 'Non-canonical input: invalid data length'
-          : 'Non-canonical input: padding bits are not zero',
-      );
-    }
-
-    if (bitsRead > 0) {
-      // Fill the trailing slot either way, so no uninitialized memory is left
-      // in the allocation. When it is dropped below, buffer is zero.
-      output[written] = buffer;
-      // Keep a trailing partial byte when it carries data: either bits are
-      // non-zero, or a whole character (>= 5 bits) went unpaired and so
-      // cannot be canonical zero padding.
-      if (buffer > 0 || bitsRead >= 5) {
-        written++;
-      }
-    }
-
-    if (providedCheck !== null) {
-      const computedCheck = checkSymbols.charAt(
-        this.checksumValue(output, written),
-      );
-      if (providedCheck !== computedCheck) {
-        throw new InvalidChecksumError(
-          `Checksum mismatch: expected '${computedCheck}' but found '${providedCheck}'`,
-        );
-      }
-    }
-
-    const bytes =
-      written === output.length ? output : output.subarray(0, written);
+    const bytes = decodeChunk(
+      decoderState(checksum, options?.strict === true),
+      original,
+      normalized,
+      true,
+      size => Buffer.allocUnsafe(size),
+    );
 
     if (options?.asNumber === true) {
       return this.asNumber(bytes);
@@ -403,7 +721,7 @@ export class CrockfordBase32 {
     for (let position = 0; position < input.length; position++) {
       const digit = characters.indexOf(input.charAt(position));
       if (digit === -1) {
-        throw this.invalidCharacter(original, position);
+        throw invalidCharacter(original, position);
       }
       value = value * 32n + BigInt(digit);
     }
@@ -442,38 +760,6 @@ export class CrockfordBase32 {
     }
 
     return bytes;
-  }
-
-  /**
-   * Builds the error for the invalid unit at `position` in the normalized
-   * (hyphen-free) input, reporting the character as it appears in
-   * `original`. Only the throw path pays for mapping the position back.
-   */
-  private static invalidCharacter(
-    original: string,
-    position: number,
-  ): InvalidCharacterError {
-    const index = this.originalIndex(original, position);
-    // The walk stops at the first surrogate unit, so a valid pair is always
-    // reached at its high half and codePointAt returns it whole. A lone
-    // surrogate comes back alone.
-    const character = String.fromCodePoint(
-      original.codePointAt(index) as number,
-    );
-    return new InvalidCharacterError(character, index);
-  }
-
-  /** Maps a unit position in the hyphen-free input back to `original`. */
-  private static originalIndex(original: string, position: number): number {
-    let remaining = position;
-    for (let index = 0; ; index++) {
-      if (original.charAt(index) !== '-') {
-        if (remaining === 0) {
-          return index;
-        }
-        remaining--;
-      }
-    }
   }
 
   private static createBuffer(input: number | bigint): Buffer {

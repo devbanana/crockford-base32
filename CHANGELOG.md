@@ -15,6 +15,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keyboard- and screen-reader-friendly view of how symbols map to bits
   and bytes. It is published to GitHub Pages with each release and is not
   part of the npm package.
+- `createEncoder()` and `createDecoder()` static methods, returning the new
+  exported `CrockfordBase32Encoder` and `CrockfordBase32Decoder` classes, for
+  encoding and decoding a chunk at a time. Their `update()` methods take the
+  next chunk and return the output it completes; `finish()` returns the rest
+  and validates the end of the input. Concatenated, the output is exactly what
+  `encode()` and `decode()` return for the whole input, and chunks may be cut
+  anywhere. This lifts the size limit for data read from and written to
+  streams, where `encode()` is capped by the maximum string length (about
+  320 MiB of input in V8). The encoder takes `Uint8Array` chunks and returns
+  strings; the decoder takes strings and returns plain `Uint8Array`s, not
+  `Buffer`s. The encoder takes `checksum`, and the decoder `checksum` and
+  `strict`. Both support only the `crockford` variant: `{ variant: 'ulid' }`
+  is rejected at both the type level and runtime. `finish()` and any error
+  reset them for new input.
 
 ### Fixed
 

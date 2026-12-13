@@ -1,6 +1,8 @@
 import { Buffer } from 'buffer';
 import {
   CrockfordBase32,
+  CrockfordBase32Decoder,
+  CrockfordBase32Encoder,
   CrockfordBase32Error,
   InvalidCharacterError,
   InvalidCheckSymbolError,
@@ -388,3 +390,69 @@ type InvalidCheckSymbolErrorCharacterIsNullableString = Assert<
 declare const invalidCheckSymbolError: InvalidCheckSymbolError;
 // @ts-expect-error character is readonly.
 invalidCheckSymbolError.character = 'x';
+
+// The incremental encoder and decoder are crockford-only. The encoder takes
+// Uint8Array chunks and returns strings; the decoder takes strings and returns
+// plain Uint8Arrays (not Buffers), so the API carries over to the browser.
+const encoder = CrockfordBase32.createEncoder();
+const encoderChecksum = CrockfordBase32.createEncoder({ checksum: true });
+const encoderCrockford = new CrockfordBase32Encoder({ variant: 'crockford' });
+const encoderUpdate = encoder.update(new Uint8Array([0xff]));
+const encoderUpdateBuffer = encoder.update(payload);
+const encoderFinish = encoder.finish();
+
+type CreateEncoderReturnsEncoder = Assert<
+  IsExact<typeof encoder, CrockfordBase32Encoder>
+>;
+type CreateEncoderChecksumReturnsEncoder = Assert<
+  IsExact<typeof encoderChecksum, CrockfordBase32Encoder>
+>;
+type EncoderConstructorReturnsEncoder = Assert<
+  IsExact<typeof encoderCrockford, CrockfordBase32Encoder>
+>;
+type EncoderUpdateReturnsString = Assert<IsExact<typeof encoderUpdate, string>>;
+type EncoderUpdateBufferReturnsString = Assert<
+  IsExact<typeof encoderUpdateBuffer, string>
+>;
+type EncoderFinishReturnsString = Assert<IsExact<typeof encoderFinish, string>>;
+
+// @ts-expect-error the encoder does not support the ulid variant.
+CrockfordBase32.createEncoder({ variant: 'ulid' });
+// @ts-expect-error the encoder has no strict option.
+CrockfordBase32.createEncoder({ strict: true });
+// @ts-expect-error the encoder takes bytes, not strings.
+encoder.update('ff');
+// @ts-expect-error the encoder takes bytes, not numbers.
+encoder.update(255);
+
+const decoder = CrockfordBase32.createDecoder();
+const decoderStrict = CrockfordBase32.createDecoder({
+  checksum: true,
+  strict: true,
+});
+const decoderCrockford = new CrockfordBase32Decoder({ variant: 'crockford' });
+const decoderUpdate = decoder.update('ZW');
+const decoderFinish = decoder.finish();
+
+type CreateDecoderReturnsDecoder = Assert<
+  IsExact<typeof decoder, CrockfordBase32Decoder>
+>;
+type CreateDecoderStrictReturnsDecoder = Assert<
+  IsExact<typeof decoderStrict, CrockfordBase32Decoder>
+>;
+type DecoderConstructorReturnsDecoder = Assert<
+  IsExact<typeof decoderCrockford, CrockfordBase32Decoder>
+>;
+type DecoderUpdateReturnsUint8Array = Assert<
+  IsExact<typeof decoderUpdate, Uint8Array>
+>;
+type DecoderFinishReturnsUint8Array = Assert<
+  IsExact<typeof decoderFinish, Uint8Array>
+>;
+
+// @ts-expect-error the decoder does not support the ulid variant.
+CrockfordBase32.createDecoder({ variant: 'ulid' });
+// @ts-expect-error the decoder has no asNumber option.
+CrockfordBase32.createDecoder({ asNumber: true });
+// @ts-expect-error the decoder takes strings, not bytes.
+decoder.update(payload);
