@@ -1,6 +1,6 @@
 import { Buffer } from 'buffer';
 import { CrockfordBase32 } from '../../src/index';
-import { PlaygroundState, run } from './playground';
+import { decodeInput, PlaygroundState, run } from './playground';
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const CHECK_ALPHABET = `${ALPHABET}*~$=U`;
@@ -120,7 +120,7 @@ export function bitTable(state: PlaygroundState): BitTable | null {
   } else {
     typedSymbols = [];
     let hyphenBefore = false;
-    for (const typed of state.input) {
+    for (const typed of decodeInput(state) as string) {
       if (typed === '-') {
         hyphenBefore = true;
       } else {

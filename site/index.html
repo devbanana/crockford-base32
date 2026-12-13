@@ -430,6 +430,12 @@
         border-radius: 2px;
         padding: 0 1px;
       }
+      /* Whitespace, named in words because it can't be seen. */
+      .echo mark.named {
+        margin: 0 0.15em;
+        padding: 0 0.3em;
+        font: italic 400 0.8em var(--sans);
+      }
 
       /* Bit explorer */
       .explainer,
@@ -720,6 +726,22 @@
             </div>
           </fieldset>
 
+          <fieldset id="source-group" hidden>
+            <legend>Input is</legend>
+            <div class="segmented">
+              <label
+                ><input type="radio" name="source" value="text" checked /><span
+                  >Base32 text</span
+                ></label
+              >
+              <label
+                ><input type="radio" name="source" value="file" /><span
+                  >File</span
+                ></label
+              >
+            </div>
+          </fieldset>
+
           <div class="switches">
             <label class="switch"
               ><input type="checkbox" name="checksum" role="switch" /><span
@@ -736,7 +758,9 @@
         <p class="hint" id="hint"></p>
 
         <div class="file-area" id="file-area" hidden>
-          <label class="label" for="file">File to encode, up to 10 MB</label>
+          <label class="label" for="file" id="file-label"
+            >File to encode, up to 10 MB</label
+          >
           <div class="drop" id="drop">
             <input type="file" id="file" />
             <p class="drop-hint" aria-hidden="true">or drop a file here</p>

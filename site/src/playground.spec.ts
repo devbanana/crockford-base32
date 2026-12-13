@@ -9,6 +9,9 @@ import {
   PlaygroundState,
   run,
   snippet,
+  sourceText,
+  switchMode,
+  whitespaceName,
   toHash,
 } from './playground';
 
@@ -22,6 +25,7 @@ describe('defaultState', () => {
       mode: 'encode',
       variant: 'crockford',
       format: 'text',
+      source: 'text',
       input: '',
       file: null,
       checksum: false,
@@ -660,6 +664,19 @@ describe('errorExcerpt', () => {
     });
   });
 
+  it('marks a CRLF line break whole when its CR is highlighted', () => {
+    expect(errorExcerpt('91JP\r\nRV3F', at(4))).toEqual({
+      before: '91JP',
+      mark: '\r\n',
+      after: 'RV3F',
+      position: 5,
+    });
+    expect(errorExcerpt('91JP\rRV3F', at(4))).toMatchObject({
+      mark: '\r',
+      after: 'RV3F',
+    });
+  });
+
   it('fits what run() reports for invalid decode input', () => {
     const input = `${'0'.repeat(50)}-U`;
     const result = run(state({ mode: 'decode', input }));
@@ -684,6 +701,7 @@ describe('URL hash state', () => {
         mode: 'decode',
         variant: 'ulid',
         format: 'hex',
+        source: 'text',
         input: 'a&b=c #d%e😀',
         file: null,
         checksum: true,
@@ -715,6 +733,7 @@ describe('URL hash state', () => {
       mode: 'decode',
       variant: 'ulid',
       format: 'hex',
+      source: 'text',
       input: '91+J',
       file: null,
       checksum: true,
@@ -1008,5 +1027,526 @@ describe('snippet', () => {
         expect(() => evaluate(code)).toThrow(CrockfordBase32Error);
       }
     });
+  });
+});
+
+describe('decoding a file', () => {
+  const MB = 1024 * 1024;
+  const file = (contents: string | Uint8Array, name = 'photo.jpg.b32.txt') => ({
+    name,
+    bytes:
+      typeof contents === 'string'
+        ? Uint8Array.from(Buffer.from(contents))
+        : contents,
+  });
+  const fromFile = (
+    contents: string | Uint8Array,
+    overrides: Partial<PlaygroundState> = {},
+  ) =>
+    state({
+      mode: 'decode',
+      source: 'file',
+      file: file(contents),
+      ...overrides,
+    });
+  const typed = (input: string, overrides: Partial<PlaygroundState> = {}) =>
+    state({ mode: 'decode', input, ...overrides });
+
+  it('decodes the Base32 text in the file, as if typed', () => {
+    for (const options of [
+      {},
+      { checksum: true },
+      { strict: true },
+      { variant: 'ulid' as const },
+    ]) {
+      const input = 'checksum' in options ? '91JPRV3FG' : '91JPRV3F';
+      expect(run(fromFile(input, options))).toEqual(run(typed(input, options)));
+    }
+  });
+
+  it('trims whitespace from the ends of the file, such as a final line break', () => {
+    expect(run(fromFile(' 91JPRV3F\r\n'))).toEqual(run(typed('91JPRV3F')));
+    expect(run(fromFile('\n\t91JP-RV3F\n\n'))).toEqual(run(typed('91JP-RV3F')));
+  });
+
+  it('rejects whitespace inside the text, as the library does', () => {
+    // Base32 is one line; only hyphens may separate groups.
+    expect(run(fromFile('91JP\nRV3F\n'))).toMatchObject({
+      ok: false,
+      name: 'InvalidCharacterError',
+      highlight: { start: 4, end: 5 },
+    });
+    expect(run(fromFile('91JP RV3F'))).toMatchObject({
+      ok: false,
+      name: 'InvalidCharacterError',
+      highlight: { start: 4, end: 5 },
+    });
+  });
+
+  it('skips a UTF-8 byte order mark', () => {
+    expect(run(fromFile('﻿91JPRV3F'))).toEqual(run(typed('91JPRV3F')));
+  });
+
+  it('ignores the typed input while the file source is chosen', () => {
+    expect(run(fromFile('91JPRV3F', { input: 'ZZ' }))).toEqual(
+      run(typed('91JPRV3F')),
+    );
+  });
+
+  it('ignores a file while the text source is chosen', () => {
+    expect(
+      run(typed('91JPRV3F', { source: 'text', file: file('ZZZZ') })),
+    ).toEqual(run(typed('91JPRV3F')));
+  });
+
+  it('returns null until a file is chosen, or when it holds no Base32', () => {
+    expect(
+      run(state({ mode: 'decode', source: 'file', file: null })),
+    ).toBeNull();
+    expect(run(fromFile(''))).toBeNull();
+    expect(run(fromFile(' \r\n\t'))).toBeNull();
+  });
+
+  it('refuses a file that is not UTF-8 text', () => {
+    expect(run(fromFile(Uint8Array.from([0x39, 0xff, 0x31])))).toEqual({
+      ok: false,
+      name: null,
+      message:
+        'This file is binary and does not contain valid Base32 text to decode.',
+    });
+  });
+
+  it('refuses a file over 20 MB without decoding it', () => {
+    expect(run(fromFile(new Uint8Array(20 * MB + 1).fill(0x30)))).toEqual({
+      ok: false,
+      name: null,
+      message: expect.stringMatching(/20 MB/) as string,
+    });
+  });
+
+  it('accepts a file of exactly 20 MB', () => {
+    expect(run(fromFile(new Uint8Array(20 * MB).fill(0x30)))).toMatchObject({
+      ok: true,
+      mode: 'decode',
+    });
+  });
+
+  it('highlights a bad character where it sits in the file text', () => {
+    // The U is the eighth symbol, but the trimmed spaces make it the tenth character.
+    expect(run(fromFile('  91JPRV3U\n'))).toMatchObject({
+      ok: false,
+      name: 'InvalidCharacterError',
+      highlight: { start: 9, end: 10 },
+    });
+    // Positions count from after a byte order mark, as sourceText gives it.
+    expect(run(fromFile('﻿\r\nU'))).toMatchObject({
+      highlight: { start: 2, end: 3 },
+    });
+  });
+
+  it('offers the canonical form when the file text is not canonical', () => {
+    expect(run(fromFile('91jp-rv3f\n'))).toMatchObject({
+      ok: true,
+      canonical: '91JPRV3F',
+    });
+    expect(run(fromFile('91JPRV3F\n'))).toMatchObject({
+      ok: true,
+      canonical: null,
+    });
+  });
+
+  it('never mutates the file bytes', () => {
+    const bytes = Uint8Array.from(Buffer.from('91JPRV3F\n'));
+    run(state({ mode: 'decode', source: 'file', file: file(bytes) }));
+    expect(Buffer.from(bytes).toString()).toBe('91JPRV3F\n');
+  });
+});
+
+describe('sourceText', () => {
+  const MB = 1024 * 1024;
+  const fromFile = (bytes: Uint8Array) =>
+    state({
+      mode: 'decode',
+      source: 'file',
+      file: { name: 'a.b32.txt', bytes },
+    });
+
+  it('is the typed input when decoding typed text', () => {
+    expect(sourceText(state({ mode: 'decode', input: '91JP-RV3F' }))).toBe(
+      '91JP-RV3F',
+    );
+  });
+
+  it("is the file's text as read, without a byte order mark", () => {
+    expect(
+      sourceText(fromFile(Uint8Array.from(Buffer.from('﻿91JP\r\nRV3F\n')))),
+    ).toBe('91JP\r\nRV3F\n');
+  });
+
+  it('is null without a readable file', () => {
+    expect(
+      sourceText(state({ mode: 'decode', source: 'file', file: null })),
+    ).toBeNull();
+    expect(sourceText(fromFile(Uint8Array.from([0xff])))).toBeNull();
+    expect(
+      sourceText(fromFile(new Uint8Array(20 * MB + 1).fill(0x30))),
+    ).toBeNull();
+  });
+});
+
+describe('downloadName for a decoded file', () => {
+  const named = (name: string) =>
+    downloadName(
+      state({
+        mode: 'decode',
+        source: 'file',
+        file: { name, bytes: Uint8Array.from(Buffer.from('91JPRV3F')) },
+      }),
+    );
+
+  it.each([
+    ['photo.jpg.b32.txt', 'photo.jpg'],
+    ['data.b32.txt', 'data'],
+    ['photo.jpg.txt', 'photo.jpg'],
+    ['archive.tar.gz.txt', 'archive.tar.gz'],
+    ['PHOTO.JPG.B32.TXT', 'PHOTO.JPG'],
+    ['Photo.Jpg.Txt', 'Photo.Jpg'],
+  ])('names the bytes from %s as %s', (name, expected) => {
+    expect(named(name)).toBe(expected);
+  });
+
+  it.each([
+    // Without .b32, only a name that still has an extension is kept: notes.txt
+    // most likely held notes, not a file called "notes".
+    'notes.txt',
+    '.txt',
+    '.b32.txt',
+    '.env.txt',
+    'photo.jpg',
+    'encoded.b32',
+    'readme',
+  ])('falls back to decoded.bin for %s', name => {
+    expect(named(name)).toBe('decoded.bin');
+  });
+
+  it('ignores a file kept while the text source is chosen', () => {
+    expect(
+      downloadName(
+        state({
+          mode: 'decode',
+          source: 'text',
+          input: '91JPRV3F',
+          file: { name: 'photo.jpg.b32.txt', bytes: Uint8Array.from([0x30]) },
+        }),
+      ),
+    ).toBe('decoded.bin');
+  });
+});
+
+describe('URL hash state for a decoded file', () => {
+  it('records the file source but never the file or its contents', () => {
+    const s = state({
+      mode: 'decode',
+      source: 'file',
+      input: 'typed earlier',
+      file: { name: 'photo.jpg.b32.txt', bytes: Uint8Array.from([0x30]) },
+      strict: true,
+    });
+    const hash = toHash(s);
+    expect(hash).not.toMatch(/photo|typed/);
+    expect(fromHash(hash)).toEqual(
+      state({ mode: 'decode', source: 'file', input: '', strict: true }),
+    );
+  });
+
+  it('keeps encode input while the hidden decode source is File', () => {
+    const s = state({ source: 'file', input: 'Hello' });
+    expect(fromHash(toHash(s))).toEqual(s);
+  });
+
+  it('leaves the source out of the hash while it is the default', () => {
+    expect(toHash(state({ mode: 'decode', input: '91JP' }))).not.toMatch(
+      /source/,
+    );
+  });
+
+  it('falls back to text for an unknown source', () => {
+    expect(fromHash('#mode=decode&source=floppy&input=91JP')).toEqual(
+      state({ mode: 'decode', input: '91JP' }),
+    );
+  });
+});
+
+describe('snippet for a decoded file', () => {
+  const photo = (contents: string, name = 'photo.jpg.b32.txt') =>
+    state({
+      mode: 'decode',
+      source: 'file',
+      file: { name, bytes: Uint8Array.from(Buffer.from(contents)) },
+    });
+
+  it('reads the file as text and trims it before decoding', () => {
+    expect(snippet(photo('91JPRV3F\n'))).toBe(
+      "CrockfordBase32.decode(fs.readFileSync('photo.jpg.b32.txt', 'utf8').trim())",
+    );
+    expect(
+      snippet({ ...photo('91JPRV3FG'), checksum: true, strict: true }),
+    ).toBe(
+      "CrockfordBase32.decode(fs.readFileSync('photo.jpg.b32.txt', 'utf8').trim(), { checksum: true, strict: true })",
+    );
+  });
+
+  it('quotes an awkward name', () => {
+    expect(snippet(photo('91JP', "it's.b32.txt"))).toContain(
+      "fs.readFileSync('it\\'s.b32.txt', 'utf8')",
+    );
+  });
+
+  it('is null without a file holding Base32 text', () => {
+    expect(
+      snippet(state({ mode: 'decode', source: 'file', file: null })),
+    ).toBeNull();
+    expect(snippet(photo(' \n'))).toBeNull();
+    expect(
+      snippet(
+        state({
+          mode: 'decode',
+          source: 'file',
+          file: { name: 'a.bin', bytes: Uint8Array.from([0xff]) },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it.each<[string, Partial<PlaygroundState>]>([
+    ['﻿91JP-RV3F\r\n', {}],
+    ['91JPRV3FG\n', { checksum: true }],
+    ['01ARZ3NDEKTSV4RRFFQ69G5FAV', { variant: 'ulid' }],
+  ])(
+    'decodes %j to what the playground shows when run',
+    (contents, options) => {
+      const s = { ...photo(contents), ...options };
+      const code = snippet(s) as string;
+      const fs = {
+        readFileSync: (name: string, encoding: string) => {
+          expect([name, encoding]).toEqual(['photo.jpg.b32.txt', 'utf8']);
+          return contents;
+        },
+      };
+      // eslint-disable-next-line @typescript-eslint/no-implied-eval, @typescript-eslint/no-unsafe-call
+      const decoded = new Function('CrockfordBase32', 'fs', 'return ' + code)(
+        CrockfordBase32,
+        fs,
+      ) as Buffer;
+      expect(run(s)).toMatchObject({
+        ok: true,
+        hex: decoded.toString('hex').toUpperCase(),
+      });
+    },
+  );
+});
+
+describe('switchMode', () => {
+  // Switching mode carries a successful result across, so a round trip is one click.
+  const switched = (s: PlaygroundState) => switchMode(s, run(s));
+  const bytesOf = (hex: string) => Uint8Array.from(Buffer.from(hex, 'hex'));
+  const spaced = (hex: string) => hex.replace(/(..)(?!$)/g, '$1 ');
+
+  describe('from encode', () => {
+    it('puts the output in the decode input', () => {
+      const s = state({ input: 'Hello', checksum: true });
+      expect(switched(s)).toEqual({
+        ...s,
+        mode: 'decode',
+        source: 'text',
+        input: '91JPRV3FG',
+      });
+    });
+
+    it('carries the output of a file across as a Base32 file', () => {
+      const s = state({
+        format: 'file',
+        file: {
+          name: 'photo.jpg',
+          bytes: Uint8Array.from(Buffer.from('Hello')),
+        },
+      });
+      expect(switched(s)).toEqual({
+        ...s,
+        mode: 'decode',
+        source: 'file',
+        input: '',
+        file: {
+          name: 'photo.jpg.b32.txt',
+          bytes: Uint8Array.from(Buffer.from('91JPRV3F')),
+        },
+      });
+    });
+
+    it('carries nothing across without a result, keeping to files', () => {
+      expect(switched(state({ input: 'x', format: 'number' }))).toEqual(
+        state({ mode: 'decode', format: 'number', source: 'text', input: '' }),
+      );
+      expect(switched(state({ format: 'file', file: null }))).toEqual(
+        state({ mode: 'decode', format: 'file', source: 'file', input: '' }),
+      );
+    });
+
+    it('drops a file kept out of sight', () => {
+      const s = state({
+        input: 'Hi',
+        file: { name: 'photo.jpg', bytes: Uint8Array.from([1]) },
+      });
+      expect(switched(s).file).toBeNull();
+    });
+  });
+
+  describe('from decode', () => {
+    const decoding = (
+      input: string,
+      overrides: Partial<PlaygroundState> = {},
+    ) => state({ mode: 'decode', input, ...overrides });
+    const encodedHex = (hex: string) =>
+      CrockfordBase32.encode(Buffer.from(hex, 'hex'));
+
+    it('shows printable bytes as text', () => {
+      const s = decoding('91JPRV3F', { format: 'hex' });
+      expect(switched(s)).toEqual({
+        ...s,
+        mode: 'encode',
+        format: 'text',
+        input: 'Hello',
+      });
+    });
+
+    it('shows other bytes as spaced hex, up to 125 bytes', () => {
+      const s = decoding('ZZZZ');
+      expect(switched(s)).toEqual({
+        ...s,
+        mode: 'encode',
+        format: 'hex',
+        input: 'FF FF F0',
+      });
+      const hex = 'FF'.repeat(125);
+      expect(switched(decoding(encodedHex(hex)))).toMatchObject({
+        format: 'hex',
+        input: spaced(hex),
+        file: null,
+      });
+    });
+
+    it('uses hex when the text would not re-encode to the same bytes', () => {
+      // The input box turns a carriage return into a line feed.
+      const encoded = CrockfordBase32.encode(Buffer.from('a\r\nb'));
+      expect(switched(decoding(encoded))).toMatchObject({
+        format: 'hex',
+        input: '61 0D 0A 62',
+      });
+    });
+
+    it('loads more than 125 non-text bytes as a file', () => {
+      const hex = 'FF'.repeat(126);
+      expect(switched(decoding(encodedHex(hex)))).toMatchObject({
+        mode: 'encode',
+        format: 'file',
+        input: '',
+        file: { name: 'decoded.bin', bytes: bytesOf(hex) },
+      });
+    });
+
+    it('keeps long text as text', () => {
+      const text = 'Hello '.repeat(50);
+      expect(
+        switched(decoding(CrockfordBase32.encode(Buffer.from(text)))),
+      ).toMatchObject({ format: 'text', input: text });
+    });
+
+    it('carries the bytes of a decoded file across as a file', () => {
+      const s = state({
+        mode: 'decode',
+        source: 'file',
+        file: {
+          name: 'photo.jpg.b32.txt',
+          bytes: Uint8Array.from(Buffer.from('91JPRV3F\n')),
+        },
+      });
+      expect(switched(s)).toEqual({
+        ...s,
+        mode: 'encode',
+        format: 'file',
+        input: '',
+        file: { name: 'photo.jpg', bytes: bytesOf('48656C6C6F') },
+      });
+    });
+
+    it('names bytes from an unrecognized file decoded.bin', () => {
+      const s = state({
+        mode: 'decode',
+        source: 'file',
+        file: {
+          name: 'notes.txt',
+          bytes: Uint8Array.from(Buffer.from('ZZZZ')),
+        },
+      });
+      expect(switched(s).file?.name).toBe('decoded.bin');
+    });
+
+    it('re-encodes to the input it came from', () => {
+      for (const s of [
+        state({ input: 'Hello' }),
+        state({ format: 'hex', input: 'FF FF F0' }),
+        state({ variant: 'ulid', format: 'number', input: '1234567' }),
+        state({
+          format: 'file',
+          checksum: true,
+          file: { name: 'a.bin', bytes: new Uint8Array(300).fill(7) },
+        }),
+      ]) {
+        expect(run(switched(switched(s)))).toEqual(run(s));
+      }
+    });
+
+    it('carries nothing across without a result, keeping to files', () => {
+      expect(switched(decoding('91JU', { format: 'number' }))).toEqual(
+        state({ format: 'number', input: '' }),
+      );
+      expect(
+        switched(state({ mode: 'decode', source: 'file', file: null })),
+      ).toEqual(state({ format: 'file', source: 'file', input: '' }));
+    });
+
+    it('keeps the variant and options', () => {
+      const s = decoding('91JPRV3FG', { checksum: true, strict: true });
+      expect(switched(s)).toMatchObject({
+        variant: 'crockford',
+        checksum: true,
+        strict: true,
+      });
+    });
+  });
+});
+
+describe('whitespaceName', () => {
+  // Whitespace can't be seen or heard when echoed back, so errors name it.
+  it.each([
+    [' ', 'space'],
+    ['\t', 'tab'],
+    ['\n', 'line break'],
+    ['\r\n', 'line break'],
+    ['\r', 'line break'],
+    ['\u2028', 'line break'],
+    ['\u2029', 'line break'],
+    ['\u00A0', 'non-breaking space'],
+    ['\u3000', 'space'],
+    ['\u2003', 'space'],
+    ['\uFEFF', 'byte order mark'],
+  ])('names %j as %s', (text, name) => {
+    expect(whitespaceName(text)).toBe(name);
+  });
+
+  it('is null for characters that can be seen', () => {
+    for (const text of ['U', '😀', '*', '_', '']) {
+      expect(whitespaceName(text)).toBeNull();
+    }
   });
 });

@@ -21,7 +21,10 @@ import {
   run,
   RunResult,
   snippet,
+  sourceText,
+  switchMode,
   toHash,
+  whitespaceName,
 } from './playground';
 
 const SYMBOLS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -39,6 +42,8 @@ const inputLabel = document.getElementById('input-label') as HTMLLabelElement;
 const resultEl = document.getElementById('result') as HTMLElement;
 const hintEl = document.getElementById('hint') as HTMLElement;
 const formatGroup = document.getElementById('format-group') as HTMLElement;
+const sourceGroup = document.getElementById('source-group') as HTMLElement;
+const fileLabel = document.getElementById('file-label') as HTMLLabelElement;
 const strictSwitch = document.getElementById('strict-switch') as HTMLElement;
 const cellsEl = document.getElementById('cells') as HTMLOListElement;
 const checkCellsEl = document.getElementById('check-cells') as HTMLOListElement;
@@ -48,6 +53,13 @@ const explorerEl = document.getElementById('explorer') as HTMLElement;
 const codeEl = document.getElementById('code') as HTMLElement;
 const snippetEl = document.getElementById('snippet') as HTMLElement;
 const snippetCopy = document.getElementById('snippet-copy') as HTMLElement;
+
+/** Whether a file, not the text box, is the input. */
+function usesFile(state: PlaygroundState): boolean {
+  return state.mode === 'encode'
+    ? state.format === 'file'
+    : state.source === 'file';
+}
 
 const radios = (name: string) =>
   Array.from(form.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`));
@@ -427,7 +439,7 @@ function renderExplorer(
     state.checksum,
     state.input,
     // A new file can encode to a result of the same shape, so name it too.
-    state.format === 'file' ? fileToken : null,
+    usesFile(state) ? fileToken : null,
     ok,
   ]);
   if (key === explorerKey) return;
@@ -438,7 +450,7 @@ function renderExplorer(
     ? 0
     : result.mode === 'encode'
     ? result.output.length
-    : state.input.replace(/-/g, '').length;
+    : (sourceText(state) ?? '').replace(/[\s-]/g, '').length;
   const tooLong = symbols > MAX_SYMBOLS;
   const previous = table;
   table = ok && !tooLong ? bitTable(state) : null;
@@ -521,10 +533,9 @@ function renderSnippet(state: PlaygroundState): void {
   codeEl.hidden = code === null;
   if (code === null) return;
 
-  const imports =
-    state.mode === 'encode' && state.format === 'file'
-      ? `${IMPORT_LINE}\nimport fs from 'fs';`
-      : IMPORT_LINE;
+  const imports = usesFile(state)
+    ? `${IMPORT_LINE}\nimport fs from 'fs';`
+    : IMPORT_LINE;
   const text = `${imports}\n\n${code};`;
   snippetEl.textContent = text;
   snippetCopy.replaceChildren(copyButton(text));
@@ -543,8 +554,9 @@ function renderSnippet(state: PlaygroundState): void {
 let currentFile: PlaygroundState['file'] = null;
 // Bumped on every change of file, so a slow read can't land after a newer one.
 let fileToken = 0;
-// Read one byte past the limit, so a huge file is refused without loading it.
-const FILE_READ_LIMIT = 10 * 1024 * 1024 + 1;
+// Read one byte past the larger limit (20 MB, for Base32 files to decode), so
+// a huge file is refused without loading it.
+const FILE_READ_LIMIT = 20 * 1024 * 1024 + 1;
 
 function setFile(file: File | null): void {
   const token = ++fileToken;
@@ -572,6 +584,7 @@ function readForm(): PlaygroundState {
     mode: pick('mode'),
     variant: pick('variant'),
     format: pick('format'),
+    source: pick('source'),
     input: inputEl.value,
     file: currentFile,
     checksum: checkbox('checksum').checked,
@@ -580,7 +593,7 @@ function readForm(): PlaygroundState {
 }
 
 function writeForm(state: PlaygroundState): void {
-  for (const name of ['mode', 'variant', 'format'] as const) {
+  for (const name of ['mode', 'variant', 'format', 'source'] as const) {
     for (const r of radios(name)) r.checked = r.value === state[name];
   }
   checkbox('checksum').checked = state.checksum;
@@ -589,6 +602,13 @@ function writeForm(state: PlaygroundState): void {
   fileToken++;
   currentFile = state.file;
   fileEl.value = '';
+  // A file carried over from the other mode exists only in memory; show its
+  // name in the picker as if it had been chosen.
+  if (state.file !== null) {
+    const files = new DataTransfer();
+    files.items.add(new File([state.file.bytes], state.file.name));
+    fileEl.files = files.files;
+  }
 }
 
 // ---- Rendering --------------------------------------------------------
@@ -735,6 +755,7 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
     state.mode,
     state.format,
     state.input,
+    usesFile(state) ? fileToken : null,
     downloadName(state),
     result,
   ]);
@@ -750,6 +771,10 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
             ? 'Choose a file above to see it encoded.'
             : 'This file is empty, so it encodes to an empty string.'
           : 'Type something above to see it encoded.'
+        : state.source === 'file'
+        ? state.file === null
+          ? 'Choose a Base32 file above to decode it.'
+          : 'This file is empty and contains no Base32 text to decode.'
         : 'Type or paste a Base32 string above to decode it.';
     resultEl.append(el('p', { className: 'empty' }, message));
     return;
@@ -757,24 +782,49 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
 
   if (!result.ok) {
     const title = result.name ?? "Can't read this input";
-    const box = el(
-      'div',
-      { className: 'error' },
-      el('h2', {}, title),
-      el('p', {}, result.message),
-    );
-    if (result.highlight) {
+    const box = el('div', { className: 'error' }, el('h2', {}, title));
+    if (!result.highlight) {
+      box.append(el('p', {}, result.message));
+    } else {
       // Show only the text around the bad character: long input would
       // otherwise fill screens with an echo of itself.
-      const excerpt = errorExcerpt(state.input, result.highlight);
-      const at = `At character ${excerpt.position.toLocaleString()}:`;
+      const excerpt = errorExcerpt(sourceText(state) ?? '', result.highlight);
+      // Whitespace can't be seen, or heard, when echoed back: name it.
+      const named = whitespaceName(excerpt.mark);
+      const position = excerpt.position.toLocaleString();
       box.append(
-        el('p', {}, at),
+        el(
+          'p',
+          {},
+          named === null
+            ? result.message
+            : `${result.message.trimEnd()} ${named}`,
+        ),
+      );
+      if (named !== null) {
+        box.append(
+          el(
+            'p',
+            {},
+            'Base32 is written on one line, without spaces. Only hyphens may separate groups of symbols.',
+          ),
+        );
+      }
+      box.append(
+        el(
+          'p',
+          {},
+          named === null
+            ? `At character ${position}:`
+            : `At character ${position}, a ${named}:`,
+        ),
         el(
           'p',
           { className: 'echo' },
           excerpt.before,
-          el('mark', {}, excerpt.mark),
+          named === null
+            ? el('mark', {}, excerpt.mark)
+            : el('mark', { className: 'named' }, named),
           excerpt.after,
         ),
       );
@@ -838,12 +888,16 @@ function renderControls(state: PlaygroundState): void {
   const encode = state.mode === 'encode';
   const ulid = state.variant === 'ulid';
   formatGroup.hidden = !encode;
+  sourceGroup.hidden = encode;
   strictSwitch.hidden = encode;
   checkbox('checksum').disabled = ulid;
   checkbox('strict').disabled = ulid;
 
-  const file = encode && state.format === 'file';
+  const file = usesFile(state);
   fileArea.hidden = !file;
+  fileLabel.textContent = encode
+    ? 'File to encode, up to 10 MB'
+    : 'Base32 file to decode, up to 20 MB';
   inputLabel.hidden = file;
   inputEl.hidden = file;
 
@@ -875,7 +929,7 @@ function update(): void {
   renderResult(state, result);
   renderExplorer(state, result);
   renderSnippet(state);
-  const fileMode = state.mode === 'encode' && state.format === 'file';
+  const fileMode = usesFile(state);
   clearEl.hidden = fileMode ? state.file === null : state.input === '';
   clearEl.textContent = fileMode ? 'Clear file' : 'Clear input';
 
@@ -887,34 +941,6 @@ function update(): void {
 
 const defaultHash = toHash(fromHash('')).replace(/^#/, '');
 
-function utf8Hex(text: string): string {
-  return Array.from(new TextEncoder().encode(text), byte =>
-    byte.toString(16).toUpperCase().padStart(2, '0'),
-  ).join('');
-}
-
-// Switching mode carries a successful result across, so a round trip is one click.
-function onModeChange(previous: PlaygroundState): void {
-  const result = lastResult;
-  if (result?.ok && result.mode === 'encode') {
-    inputEl.value = result.output;
-  } else if (result?.ok && result.mode === 'decode') {
-    // The textarea turns CR and CRLF into LF, and TextDecoder drops a leading
-    // BOM, so the text shown may not re-encode to the same bytes. Use it only
-    // when it does; hex always round-trips.
-    let format: 'text' | 'hex' = 'hex';
-    if (result.text !== null && result.text !== '') {
-      inputEl.value = result.text;
-      if (utf8Hex(inputEl.value) === result.hex) format = 'text';
-    }
-    if (format === 'hex')
-      inputEl.value = result.hex.replace(/(..)(?!$)/g, '$1 ');
-    for (const r of radios('format')) r.checked = r.value === format;
-  } else if (previous.input !== '') {
-    inputEl.value = '';
-  }
-}
-
 // ---- Wiring -----------------------------------------------------------
 
 buildAlphabet();
@@ -923,7 +949,11 @@ writeForm(fromHash(location.hash));
 let current = readForm();
 form.addEventListener('input', event => {
   const target = event.target as HTMLInputElement;
-  if (target.name === 'mode') onModeChange(current);
+  // Switching mode carries a successful result across, so a round trip is
+  // one click.
+  if (target.name === 'mode') {
+    writeForm(switchMode(current, lastResult));
+  }
   // Switching format keeps the same bytes when the new format can show them.
   if (target.name === 'format') {
     const to = readForm().format;
@@ -956,7 +986,7 @@ dropEl.addEventListener('drop', event => {
 // Deleting through the editing commands keeps the cleared text on the undo
 // stack, so Command-Z brings it back. The input event it fires runs update().
 clearEl.addEventListener('click', () => {
-  if (readForm().mode === 'encode' && readForm().format === 'file') {
+  if (usesFile(readForm())) {
     fileEl.value = '';
     fileEl.focus();
     setFile(null);

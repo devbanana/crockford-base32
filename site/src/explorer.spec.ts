@@ -215,6 +215,19 @@ describe('label', () => {
       );
     });
 
+    it('shows a decoded file as its symbols, trimmed', () => {
+      const fromFile = table({
+        mode: 'decode',
+        source: 'file',
+        input: 'ZZ',
+        file: {
+          name: 'a.b32.txt',
+          bytes: Uint8Array.from(Buffer.from('﻿91JP-RV3F\r\n')),
+        },
+      });
+      expect(fromFile).toEqual(table({ mode: 'decode', input: '91JP-RV3F' }));
+    });
+
     it('names bytes by hex when there is no text', () => {
       const ulid = table({ format: 'hex', input: '48', variant: 'ulid' });
       expect(label(ulid, at('symbols', 0))).toBe(

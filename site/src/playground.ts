@@ -9,6 +9,8 @@ export type PlaygroundState = {
   mode: 'encode' | 'decode';
   variant: 'crockford' | 'ulid';
   format: 'text' | 'hex' | 'number' | 'file';
+  /** Where decoding reads its Base32 from. */
+  source: 'text' | 'file';
   input: string;
   file: { name: string; bytes: Uint8Array } | null;
   checksum: boolean;
@@ -37,6 +39,7 @@ export const defaultState: PlaygroundState = {
   mode: 'encode',
   variant: 'crockford',
   format: 'text',
+  source: 'text',
   input: '',
   file: null,
   checksum: false,
@@ -61,7 +64,12 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 // A decimal integer for more bytes than this is unreadable and slow to compute.
 const MAX_NUMBER_BYTES = 1024;
 
+const MAX_DECODE_FILE_BYTES = 20 * 1024 * 1024;
+
 const fileTooLarge = 'Files over 10 MB are not supported';
+const decodeFileTooLarge = 'Files over 20 MB are not supported';
+const fileNotText =
+  'This file is binary and does not contain valid Base32 text to decode.';
 
 /** The chosen file, but only while the file format is selected. */
 function selectedFile(state: PlaygroundState): PlaygroundState['file'] {
@@ -205,8 +213,55 @@ function decodeText(bytes: Buffer): string | null {
   }
 }
 
+/** A file's text without its byte order mark, or an error if it is not text. */
+function readFileText(
+  file: NonNullable<PlaygroundState['file']>,
+): { text: string } | InputError {
+  if (file.bytes.length > MAX_DECODE_FILE_BYTES) {
+    return { error: decodeFileTooLarge };
+  }
+  try {
+    const text = new TextDecoder('utf-8', {
+      fatal: true,
+      ignoreBOM: false,
+    }).decode(file.bytes);
+    return { text };
+  } catch {
+    return { error: fileNotText };
+  }
+}
+
+function readSource(
+  state: PlaygroundState,
+): { text: string } | InputError | null {
+  if (state.source === 'text') {
+    return { text: state.input };
+  }
+  return state.file === null ? null : readFileText(state.file);
+}
+
+/** The text being decoded, as the user sees it: typed, or read from the file. */
+export function sourceText(state: PlaygroundState): string | null {
+  const source = readSource(state);
+  return source === null || 'error' in source ? null : source.text;
+}
+
+/** The Base32 to decode: a file's text has its surrounding whitespace trimmed. */
+export function decodeInput(state: PlaygroundState): string | null {
+  const text = sourceText(state);
+  return text !== null && state.source === 'file' ? text.trim() : text;
+}
+
 function decode(state: PlaygroundState): RunResult | null {
-  const { input } = state;
+  const source = readSource(state);
+  if (source === null) {
+    return null;
+  }
+  if ('error' in source) {
+    return { ok: false, name: null, message: source.error };
+  }
+  const fromFile = state.source === 'file';
+  const input = fromFile ? source.text.trim() : source.text;
   if (input === '') {
     return null;
   }
@@ -241,17 +296,19 @@ function decode(state: PlaygroundState): RunResult | null {
     // decode() and canonicalize() throw only CrockfordBase32Errors here: the
     // options always match the variant and the input is always a string.
     const error = e as CrockfordBase32Error;
-    return error instanceof InvalidCharacterError
-      ? {
-          ok: false,
-          name: error.name,
-          message: error.message,
-          highlight: {
-            start: error.index,
-            end: error.index + error.character.length,
-          },
-        }
-      : { ok: false, name: error.name, message: error.message };
+    if (!(error instanceof InvalidCharacterError)) {
+      return { ok: false, name: error.name, message: error.message };
+    }
+    // A file's text was trimmed, so positions shift by the leading whitespace.
+    const start = fromFile
+      ? source.text.length - source.text.trimStart().length + error.index
+      : error.index;
+    return {
+      ok: false,
+      name: error.name,
+      message: error.message,
+      highlight: { start, end: start + error.character.length },
+    };
   }
 }
 
@@ -265,22 +322,43 @@ export function errorExcerpt(
   input: string,
   highlight: { start: number; end: number },
 ): { before: string; mark: string; after: string; position: number } {
+  // A CRLF line break is one character: mark it whole.
+  const end =
+    input.slice(highlight.start, highlight.end) === '\r' &&
+    input[highlight.end] === '\n'
+      ? highlight.end + 1
+      : highlight.end;
   const before = Array.from(input.slice(0, highlight.start));
-  const after = Array.from(input.slice(highlight.end));
+  const after = Array.from(input.slice(end));
   const keptBefore = before.slice(-EXCERPT_CONTEXT).join('');
   const keptAfter = after.slice(0, EXCERPT_CONTEXT).join('');
   return {
     before: before.length > EXCERPT_CONTEXT ? `…${keptBefore}` : keptBefore,
-    mark: input.slice(highlight.start, highlight.end),
+    mark: input.slice(highlight.start, end),
     after: after.length > EXCERPT_CONTEXT ? `${keptAfter}…` : keptAfter,
     position: before.length + 1,
   };
 }
 
+/** The name a Base32 file was most likely made from, or decoded.bin. */
+function decodedName(name: string): string {
+  const encoded = /^(.+)\.b32\.txt$/i.exec(name);
+  if (encoded !== null) {
+    return encoded[1];
+  }
+  // Without .b32, keep the name only if it still has an extension.
+  const text = /^(.+)\.txt$/i.exec(name);
+  return text !== null && text[1].lastIndexOf('.') > 0
+    ? text[1]
+    : 'decoded.bin';
+}
+
 /** The file name offered when saving the output. */
 export function downloadName(state: PlaygroundState): string {
   if (state.mode === 'decode') {
-    return 'decoded.bin';
+    return state.source === 'file' && state.file !== null
+      ? decodedName(state.file.name)
+      : 'decoded.bin';
   }
   const file = selectedFile(state);
   return file === null ? 'encoded.txt' : `${file.name}.b32.txt`;
@@ -331,9 +409,17 @@ export function snippet(state: PlaygroundState): string | null {
   const suffix = options.length > 0 ? `, { ${options.join(', ')} }` : '';
 
   if (state.mode === 'decode') {
-    return state.input === ''
-      ? null
-      : `CrockfordBase32.decode(${quote(state.input)}${suffix})`;
+    const input = decodeInput(state);
+    if (input === null || input === '') {
+      return null;
+    }
+    const argument =
+      state.source === 'file'
+        ? `fs.readFileSync(${quote(
+            (state.file as { name: string }).name,
+          )}, 'utf8').trim()`
+        : quote(input);
+    return `CrockfordBase32.decode(${argument}${suffix})`;
   }
 
   const parsed = parseInput(state);
@@ -360,14 +446,23 @@ export function snippet(state: PlaygroundState): string | null {
   return `CrockfordBase32.encode(${argument}${suffix})`;
 }
 
+/** Whether the input box is out of use because a file is the input. */
+function hiddenInput(state: PlaygroundState): boolean {
+  return state.mode === 'encode'
+    ? state.format === 'file'
+    : state.source === 'file';
+}
+
 export function toHash(state: PlaygroundState): string {
   const params = new URLSearchParams({
     mode: state.mode,
     variant: state.variant,
     format: state.format,
-    input:
-      state.mode === 'encode' && state.format === 'file' ? '' : state.input,
+    input: hiddenInput(state) ? '' : state.input,
   });
+  if (state.source !== defaultState.source) {
+    params.set('source', state.source);
+  }
   if (state.checksum) {
     params.set('checksum', '1');
   }
@@ -397,6 +492,11 @@ export function fromHash(hash: string): PlaygroundState {
     ['encode', 'decode'],
     defaultState.mode,
   );
+  const source = choice(
+    params.get('source'),
+    ['text', 'file'],
+    defaultState.source,
+  );
   return {
     mode,
     variant: choice(
@@ -405,12 +505,85 @@ export function fromHash(hash: string): PlaygroundState {
       defaultState.variant,
     ),
     format,
-    input:
-      mode === 'encode' && format === 'file'
-        ? ''
-        : params.get('input') ?? defaultState.input,
+    source,
+    input: hiddenInput({ ...defaultState, mode, format, source })
+      ? ''
+      : params.get('input') ?? defaultState.input,
     file: null,
     checksum: params.get('checksum') === '1',
     strict: params.get('strict') === '1',
   };
+}
+
+// Longer bytes are loaded as a file instead of being shown as hex.
+const MAX_HEX_BYTES = 125;
+
+/**
+ * The state after switching mode, carrying a successful result across so that
+ * switching back is one click. Without a result, only the file source is kept.
+ */
+export function switchMode(
+  state: PlaygroundState,
+  result: RunResult | null,
+): PlaygroundState {
+  if (state.mode === 'encode') {
+    const toFile = state.format === 'file';
+    const next: PlaygroundState = {
+      ...state,
+      mode: 'decode',
+      source: toFile ? 'file' : 'text',
+      input: '',
+      file: null,
+    };
+    if (result === null || !result.ok || result.mode !== 'encode') {
+      return next;
+    }
+    return toFile
+      ? {
+          ...next,
+          file: {
+            name: downloadName(state),
+            bytes: Uint8Array.from(Buffer.from(result.output)),
+          },
+        }
+      : { ...next, input: result.output };
+  }
+
+  const fromFile = state.source === 'file';
+  const next: PlaygroundState = {
+    ...state,
+    mode: 'encode',
+    format: fromFile ? 'file' : state.format,
+    input: '',
+    file: null,
+  };
+  if (result === null || !result.ok || result.mode !== 'decode') {
+    return next;
+  }
+  const bytes = Buffer.from(result.hex, 'hex');
+  const asFile = {
+    ...next,
+    format: 'file' as const,
+    file: { name: downloadName(state), bytes: Uint8Array.from(bytes) },
+  };
+  if (fromFile) {
+    return asFile;
+  }
+  const text = formatBytes(bytes, 'text');
+  if (text !== '') {
+    return { ...next, format: 'text', input: text };
+  }
+  return bytes.length <= MAX_HEX_BYTES
+    ? { ...next, format: 'hex', input: formatBytes(bytes, 'hex') }
+    : asFile;
+}
+
+/** Names a whitespace or invisible character, or null if it can be seen. */
+export function whitespaceName(text: string): string | null {
+  if (text === '\t') return 'tab';
+  if (text === '\uFEFF') return 'byte order mark';
+  if (text === '\u00A0') return 'non-breaking space';
+  if (/^(?:\r\n|[\n\r\u2028\u2029])$/.test(text)) return 'line break';
+  if (/^\s$/.test(text)) return 'space';
+  return null;
 }
