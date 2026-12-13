@@ -60,14 +60,14 @@ declare class URLSearchParams {
 
 type InputError = { error: string };
 
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_BINARY_BYTES = 10 * 1024 * 1024;
 // A decimal integer for more bytes than this is unreadable and slow to compute.
 const MAX_NUMBER_BYTES = 1024;
 
 const MAX_DECODE_FILE_BYTES = 20 * 1024 * 1024;
 
-const fileTooLarge = 'Files over 10 MB are not supported';
-const decodeFileTooLarge = 'Files over 20 MB are not supported';
+const fileTooLarge = 'Files over 10 MiB are not supported';
+const decodeFileTooLarge = 'Files over 20 MiB are not supported';
 const fileNotText =
   'This file is binary and does not contain valid Base32 text to decode.';
 
@@ -90,7 +90,7 @@ function parseInput(
     if (file === null) {
       return null;
     }
-    return file.bytes.length > MAX_FILE_BYTES
+    return file.bytes.length > MAX_BINARY_BYTES
       ? { error: fileTooLarge }
       : Buffer.from(file.bytes);
   }
@@ -256,12 +256,6 @@ export function decodeInput(state: PlaygroundState): string | null {
   return text !== null && state.source === 'file' ? text.trim() : text;
 }
 
-function hasDecodeInput(state: PlaygroundState, input: string): boolean {
-  return (
-    input !== '' || (state.source === 'file' && state.file?.bytes.length === 0)
-  );
-}
-
 function decode(state: PlaygroundState): RunResult | null {
   const source = readSource(state);
   if (source === null) {
@@ -272,7 +266,7 @@ function decode(state: PlaygroundState): RunResult | null {
   }
   const fromFile = state.source === 'file';
   const input = fromFile ? source.text.trim() : source.text;
-  if (!hasDecodeInput(state, input)) {
+  if (!fromFile && input === '') {
     return null;
   }
 
@@ -284,6 +278,13 @@ function decode(state: PlaygroundState): RunResult | null {
           checksum: state.checksum,
           strict: state.strict,
         });
+    if (fromFile && bytes.length > MAX_BINARY_BYTES) {
+      return {
+        ok: false,
+        name: null,
+        message: `This file decodes to ${bytes.length.toLocaleString()} bytes. The limit is 10 MiB (${MAX_BINARY_BYTES.toLocaleString()} bytes).`,
+      };
+    }
     const hex = bytes.toString('hex').toUpperCase();
     const canonical = ulid
       ? input
@@ -436,7 +437,7 @@ export function snippet(state: PlaygroundState): string | null {
 
   if (state.mode === 'decode') {
     const input = decodeInput(state);
-    if (input === null || !hasDecodeInput(state, input)) {
+    if (input === null || (state.source === 'text' && input === '')) {
       return null;
     }
     const argument =

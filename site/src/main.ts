@@ -528,8 +528,9 @@ function boundaryClicks(from: number, to: number): void {
 const IMPORT_LINE = "import { CrockfordBase32 } from 'crockford-base32';";
 let snippetKey: string | null = '';
 
-function renderSnippet(state: PlaygroundState): void {
-  const code = snippet(state);
+function renderSnippet(state: PlaygroundState, result: RunResult | null): void {
+  const code =
+    result?.ok === false && result.name === null ? null : snippet(state);
   if (code === snippetKey) return;
   snippetKey = code;
   codeEl.hidden = code === null;
@@ -556,7 +557,7 @@ function renderSnippet(state: PlaygroundState): void {
 let currentFile: PlaygroundState['file'] = null;
 // Bumped on every change of file, so a slow read can't land after a newer one.
 let fileToken = 0;
-// Read one byte past the larger limit (20 MB, for Base32 files to decode), so
+// Read one byte past the larger limit (20 MiB, for Base32 files to decode), so
 // a huge file is refused without loading it.
 const FILE_READ_LIMIT = 20 * 1024 * 1024 + 1;
 
@@ -811,9 +812,7 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
           ? 'Choose a file above to see it encoded.'
           : 'Type something above to see it encoded.'
         : state.source === 'file'
-        ? state.file === null
-          ? 'Choose a Base32 file above to decode it.'
-          : 'This file contains no Base32 text to decode.'
+        ? 'Choose a Base32 file above to decode it.'
         : 'Type or paste a Base32 string above to decode it.';
     resultEl.append(el('p', { className: 'empty' }, message));
     return;
@@ -892,6 +891,7 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
   }
 
   const bytes = count(result.byteLength, 'byte');
+  const facts = el('dl', { className: 'facts' });
   // Show only what tells the reader something: text only when the bytes are
   // printable, and the integer only while it stays a few lines long. Text
   // comes first: when the bytes read as text, that's what they are.
@@ -905,20 +905,21 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
         'application/octet-stream',
       ),
     ),
-    el(
-      'dl',
-      { className: 'facts' },
-      ...(result.text === null
-        ? []
-        : fact('Text', preview(result.text, 'text'))),
-      ...fact('Hex', preview(result.hex, 'hex')),
-      ...(result.number !== null && result.byteLength <= MAX_INTEGER_BYTES
-        ? fact('Integer', [document.createTextNode(result.number)])
-        : []),
-      ...(result.canonical === null
-        ? []
-        : fact('Canonical form', preview(result.canonical, 'canonical'))),
-    ),
+    facts,
+  );
+  if (result.byteLength === 0) {
+    facts.append(...fact('Integer', [document.createTextNode('0')]));
+    return;
+  }
+  facts.append(
+    ...(result.text === null ? [] : fact('Text', preview(result.text, 'text'))),
+    ...fact('Hex', preview(result.hex, 'hex')),
+    ...(result.number !== null && result.byteLength <= MAX_INTEGER_BYTES
+      ? fact('Integer', [document.createTextNode(result.number)])
+      : []),
+    ...(result.canonical === null
+      ? []
+      : fact('Canonical form', preview(result.canonical, 'canonical'))),
   );
   fitPreviews();
 }
@@ -935,8 +936,8 @@ function renderControls(state: PlaygroundState): void {
   const file = usesFile(state);
   fileArea.hidden = !file;
   fileLabel.textContent = encode
-    ? 'File to encode, up to 10 MB'
-    : 'Base32 file to decode, up to 20 MB';
+    ? 'File to encode, up to 10 MiB'
+    : 'Base32 file to decode, up to 20 MiB (10 MiB decoded)';
   inputLabel.hidden = file;
   inputEl.hidden = file;
 
@@ -967,7 +968,7 @@ function update(): void {
   renderControls(state);
   renderResult(state, result);
   renderExplorer(state, result);
-  renderSnippet(state);
+  renderSnippet(state, result);
   const fileMode = usesFile(state);
   clearEl.hidden = fileMode ? state.file === null : state.input === '';
   clearEl.textContent = fileMode ? 'Clear file' : 'Clear input';

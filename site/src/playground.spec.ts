@@ -360,20 +360,20 @@ describe('file input', () => {
     ).toEqual(run(state({ format: 'text', input: 'Hello' })));
   });
 
-  it('accepts a file of exactly 10 MB', () => {
+  it('accepts a file of exactly 10 MiB', () => {
     const result = run(
       state({ format: 'file', file: file(new Uint8Array(10 * MB)) }),
     );
     expect(result).toMatchObject({ ok: true, mode: 'encode' });
   });
 
-  it('refuses a file over 10 MB without encoding it', () => {
+  it('refuses a file over 10 MiB without encoding it', () => {
     expect(
       run(state({ format: 'file', file: file(new Uint8Array(10 * MB + 1)) })),
     ).toEqual({
       ok: false,
       name: null,
-      message: expect.stringMatching(/10 MB/) as string,
+      message: expect.stringMatching(/10 MiB/) as string,
     });
   });
 
@@ -1129,16 +1129,27 @@ describe('decoding a file', () => {
     ).toEqual(run(typed('91JPRV3F')));
   });
 
-  it('keeps missing and whitespace-only file input idle', () => {
+  it('waits until a file is chosen', () => {
     expect(
       run(state({ mode: 'decode', source: 'file', file: null })),
     ).toBeNull();
-    expect(run(fromFile('', { checksum: true }))).toMatchObject({
-      ok: false,
-      name: 'InvalidCheckSymbolError',
-    });
-    expect(run(fromFile(' \r\n\t'))).toBeNull();
   });
+
+  it.each(['', ' \r\n\t', '\uFEFF\n'])(
+    'decodes trimmed empty file %j',
+    contents => {
+      expect(run(fromFile(contents))).toMatchObject({
+        ok: true,
+        byteLength: 0,
+        hex: '',
+        number: '0',
+      });
+      expect(run(fromFile(contents, { checksum: true }))).toMatchObject({
+        ok: false,
+        name: 'InvalidCheckSymbolError',
+      });
+    },
+  );
 
   it('refuses a file that is not UTF-8 text', () => {
     expect(run(fromFile(Uint8Array.from([0x39, 0xff, 0x31])))).toEqual({
@@ -1149,18 +1160,40 @@ describe('decoding a file', () => {
     });
   });
 
-  it('refuses a file over 20 MB without decoding it', () => {
+  it('refuses a file over 20 MiB without decoding it', () => {
     expect(run(fromFile(new Uint8Array(20 * MB + 1).fill(0x30)))).toEqual({
       ok: false,
       name: null,
-      message: expect.stringMatching(/20 MB/) as string,
+      message: expect.stringMatching(/20 MiB/) as string,
     });
   });
 
-  it('accepts a file of exactly 20 MB', () => {
-    expect(run(fromFile(new Uint8Array(20 * MB).fill(0x30)))).toMatchObject({
+  it('accepts a 20 MiB upload that decodes to exactly 10 MiB', () => {
+    // 16 MiB of data symbols, a check symbol, and room for file formatting.
+    const input = new Uint8Array(20 * MB).fill(0x2d);
+    input.fill(0x30, 1, 16 * MB + 1);
+    input[0] = 0x20;
+    input[input.length - 2] = 0x30;
+    input[input.length - 1] = 0x0a;
+    expect(
+      run(fromFile(input, { checksum: true, strict: true })),
+    ).toMatchObject({
       ok: true,
-      mode: 'decode',
+      byteLength: 10 * MB,
+    });
+  });
+
+  it('rejects a file that decodes to one byte over 10 MiB', () => {
+    const input = new Uint8Array(16 * MB + 2).fill(0x30);
+    expect(run(fromFile(input))).toEqual({
+      ok: false,
+      name: null,
+      message: `This file decodes to ${(
+        10 * MB +
+        1
+      ).toLocaleString()} bytes. The limit is 10 MiB (${(
+        10 * MB
+      ).toLocaleString()} bytes).`,
     });
   });
 
@@ -1335,11 +1368,10 @@ describe('snippet for a decoded file', () => {
     );
   });
 
-  it('is null without a file holding Base32 text', () => {
+  it('is null without a readable file', () => {
     expect(
       snippet(state({ mode: 'decode', source: 'file', file: null })),
     ).toBeNull();
-    expect(snippet(photo(' \n'))).toBeNull();
     expect(
       snippet(
         state({
@@ -1352,6 +1384,7 @@ describe('snippet for a decoded file', () => {
   });
 
   it.each<[string, Partial<PlaygroundState>]>([
+    [' \r\n\t', {}],
     ['﻿91JP-RV3F\r\n', {}],
     ['91JPRV3FG\n', { checksum: true }],
     ['01ARZ3NDEKTSV4RRFFQ69G5FAV', { variant: 'ulid' }],
