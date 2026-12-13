@@ -526,6 +526,84 @@ describe('Base32Encoder', () => {
     });
   });
 
+  describe('when encoding and decoding output of every length', () => {
+    // A bit-string reference implementation, independent of the encoder's
+    // buffer arithmetic: pad the bits to a multiple of 5, then map each group.
+    const characters = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+    const reference = (bytes: Buffer, checksum: boolean): string => {
+      let bits = Array.from(bytes, byte =>
+        byte.toString(2).padStart(8, '0'),
+      ).join('');
+      bits = bits.padEnd(Math.ceil(bits.length / 5) * 5, '0');
+      let output = '';
+      for (let index = 0; index < bits.length; index += 5) {
+        output += characters.charAt(parseInt(bits.slice(index, index + 5), 2));
+      }
+      if (checksum) {
+        const value =
+          bytes.length === 0 ? 0n : BigInt(`0x${bytes.toString('hex')}`);
+        output += `${characters}*~$=U`.charAt(Number(value % 37n));
+      }
+      return output;
+    };
+    // Deterministic pseudo-random bytes, so failures reproduce.
+    const bytesOfLength = (length: number): Buffer => {
+      const bytes = Buffer.alloc(length);
+      let state = length + 1;
+      for (let index = 0; index < length; index++) {
+        state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+        bytes[index] = state >>> 24;
+      }
+      return bytes;
+    };
+    const lengths = Array.from({ length: 41 }, (_, length) => length);
+
+    it.each(lengths)('matches the reference for %i bytes', length => {
+      const bytes = bytesOfLength(length);
+      expect(CrockfordBase32.encode(bytes)).toBe(reference(bytes, false));
+      expect(CrockfordBase32.decode(reference(bytes, false))).toEqual(bytes);
+    });
+
+    it.each(lengths)(
+      'matches the reference for %i bytes with a checksum',
+      length => {
+        const bytes = bytesOfLength(length);
+        const encoded = reference(bytes, true);
+        expect(CrockfordBase32.encode(bytes, { checksum: true })).toBe(encoded);
+        expect(CrockfordBase32.decode(encoded, { checksum: true })).toEqual(
+          bytes,
+        );
+      },
+    );
+
+    it.each(lengths)('decodes %i bytes as a number', length => {
+      const bytes = bytesOfLength(length);
+      const value =
+        bytes.length === 0 ? 0n : BigInt(`0x${bytes.toString('hex')}`);
+      expect(
+        CrockfordBase32.decode(reference(bytes, false), { asNumber: true }),
+      ).toBe(value);
+    });
+  });
+
+  describe('when encoding large input', () => {
+    // V8 cannot grow an array past ~112M entries with push(), which used to
+    // cap encode() at about 67 MiB of input.
+    it('round-trips input above the old 67 MiB limit', () => {
+      const bytes = Buffer.alloc(70 * 1024 * 1024);
+      for (let index = 0; index < bytes.length; index += 4099) {
+        bytes[index] = index & 0xff;
+      }
+      bytes[bytes.length - 1] = 0xff;
+
+      const encoded = CrockfordBase32.encode(bytes, { checksum: true });
+      expect(encoded).toHaveLength(Math.ceil((bytes.length * 8) / 5) + 1);
+      expect(
+        CrockfordBase32.decode(encoded, { checksum: true }).equals(bytes),
+      ).toBe(true);
+    }, 60_000);
+  });
+
   describe('when decoding', () => {
     it('can decode a multiple of 5 bits', () => {
       expect(CrockfordBase32.decode('MVJP6D2Z').toString('hex')).toBe(

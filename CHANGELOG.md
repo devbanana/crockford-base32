@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and bytes. It is published to GitHub Pages with each release and is not
   part of the npm package.
 
+### Fixed
+
+- `encode()` no longer throws `RangeError: Invalid array length` for inputs
+  larger than about 67 MiB ([#17](https://github.com/devbanana/crockford-base32/issues/17)).
+  It now writes into a preallocated buffer instead of growing an array, so
+  the only limit is V8's maximum string length (about 320 MiB of input).
+  `decode()` gets the same treatment, and decoding with `asNumber` is now
+  linear rather than quadratic in the input length.
+
 ## [2.2.0] - 2026-12-01
 
 ### Added
