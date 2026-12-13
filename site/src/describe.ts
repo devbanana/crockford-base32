@@ -19,7 +19,7 @@ export function hexOf(value: number): string {
   return `0x${value.toString(16).toUpperCase().padStart(2, '0')}`;
 }
 
-function characterName(text: string): string {
+export function characterName(text: string): string {
   return CHARACTER_NAMES[text] ?? text;
 }
 

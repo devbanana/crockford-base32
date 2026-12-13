@@ -1,12 +1,15 @@
 import {
-  BitPart,
-  byteCaption,
-  DataSymbol,
-  describeSymbol,
-  ExplainedSymbol,
-  hexOf,
-} from './describe';
-import { explain, Explanation } from './explain';
+  BitTable,
+  bitTable,
+  Cursor,
+  Key,
+  label as labelFor,
+  move,
+  Row,
+  rowOrder,
+  startCursor,
+} from './explorer';
+import { byteCaption, hexOf } from './describe';
 import {
   fromHash,
   PlaygroundState,
@@ -34,12 +37,7 @@ const alphabetNote = document.getElementById('alphabet-note') as HTMLElement;
 const explainerEl = document.getElementById('explainer') as HTMLElement;
 const explainerNote = document.getElementById('explainer-note') as HTMLElement;
 const explainerBody = document.getElementById('explainer-body') as HTMLElement;
-const pickerLegend = document.getElementById('picker-legend') as HTMLElement;
-const symbolsEl = document.getElementById('symbols') as HTMLElement;
-const diagramEl = document.getElementById('diagram') as HTMLElement;
-let explanationText = document.getElementById(
-  'explanation-text',
-) as HTMLElement;
+const explorerEl = document.getElementById('explorer') as HTMLElement;
 const codeEl = document.getElementById('code') as HTMLElement;
 const snippetEl = document.getElementById('snippet') as HTMLElement;
 const snippetCopy = document.getElementById('snippet-copy') as HTMLElement;
@@ -114,12 +112,12 @@ function buildAlphabet(): void {
   });
 }
 
-// Lights the cell for the symbol being explained. Case is ignored, as it is
+// Lights the cell for the symbol under the explorer's cursor. Case is ignored, as it is
 // when decoding. I, L, and O are kept as typed: their crossed-out cells show
 // what they read as.
 function renderAlphabet(
   state: PlaygroundState,
-  symbol: ExplainedSymbol | null,
+  symbol: { kind: string; typed: string } | null,
 ): void {
   const typed = symbol === null ? '' : symbol.typed.toUpperCase();
   for (const [ch, cell] of cellFor) {
@@ -139,190 +137,265 @@ function renderAlphabet(
     : 'Decoding ignores case and hyphens, and reads I and L as 1 and O as 0. U is never used.';
 }
 
-// ---- Symbol by symbol -------------------------------------------------
+// ---- Bit explorer -----------------------------------------------------
 
-// Past this many symbols nobody steps through one at a time, and building a
-// control for each would only slow typing down.
-const MAX_EXPLAINED = 1024;
+// Past this many symbols nobody walks the bits one by one, and rebuilding the
+// rows would only slow typing down.
+const MAX_SYMBOLS = 200;
+// Symbol and byte boundaries meet every 40 bits (8 symbols, 5 bytes), so
+// wrapping there never cuts an item in two.
+const BLOCK = 40;
+// Columns the check symbol takes after the last bit.
+const CHECK_WIDTH = 3;
+const ROW_NAMES: Record<Row, string> = {
+  symbols: 'Symbols',
+  bits: 'Bits',
+  bytes: 'Bytes',
+};
+const ROW_HEIGHTS: Record<Row, string> = {
+  symbols: '3rem',
+  bits: '2.2rem',
+  bytes: '3rem',
+};
+const KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+]);
 
-let explanation: Explanation | null = null;
-let selected = 0;
-let explainerKey = '';
+let table: BitTable | null = null;
+let tableState: PlaygroundState | null = null;
+let cursor: Cursor = { row: 'bytes', bit: 0 };
+let explorerKey = '';
+const lists = new Map<Row, HTMLElement>();
+// The option over each bit, per row. The check symbol sits one past the last
+// bit.
+const optionAt = new Map<Row, HTMLElement[]>();
+// The option whose label currently says how the reader got there.
+let movedTo: HTMLElement | null = null;
 
-function bitCells(bits: string, className: (index: number) => string) {
-  return bits
-    .split('')
-    .map((bit, i) => el('span', { className: className(i) }, bit));
+function clampCursor(t: BitTable, c: Cursor): Cursor {
+  const last = t.bits.length - 1;
+  const hasCheck = t.symbols[t.symbols.length - 1].kind === 'check';
+  const max = c.row === 'symbols' && hasCheck ? last + 1 : last;
+  return { row: c.row, bit: Math.min(c.bit, max) };
 }
 
-function byteBox(index: number, part: BitPart & { kind: 'byte' }): HTMLElement {
-  const byte = (explanation as Explanation).bytes[index];
-  const caption = byteCaption(byte);
-  const end = part.start + part.bits.length;
-  const label = el('div', { className: 'byte-label' }, `byte ${index + 1}`);
-  if (caption !== null) label.append(' · ', el('b', {}, caption));
-  return el(
-    'div',
-    { className: 'byte' },
-    label,
-    el(
-      'div',
-      { className: 'bits' },
-      ...bitCells(byte.value.toString(2).padStart(8, '0'), i =>
-        i >= part.start && i < end ? 'bit used' : 'bit',
-      ),
-    ),
-    el('div', { className: 'byte-hex' }, hexOf(byte.value)),
+function itemNode(
+  className: string,
+  face: string,
+  detail: string | null = null,
+): HTMLElement {
+  const node = el('div', { className: `xi ${className}` }, el('b', {}, face));
+  if (detail !== null) node.append(el('small', {}, detail));
+  return node;
+}
+
+function buildExplorer(state: PlaygroundState, t: BitTable): void {
+  const total = t.bits.length;
+  // ULID lines the bits up with the right edge, so when they wrap, its short
+  // block comes first.
+  const offset =
+    state.variant === 'ulid' && total > BLOCK
+      ? (BLOCK - (total % BLOCK)) % BLOCK
+      : 0;
+  const end = offset + total;
+  const hasCheck = t.symbols.some(s => s.kind === 'check');
+  const checkColumn =
+    (end % BLOCK) + CHECK_WIDTH <= BLOCK ? end : Math.ceil(end / BLOCK) * BLOCK;
+  const blocks = Math.ceil(
+    (hasCheck ? checkColumn + CHECK_WIDTH : end) / BLOCK,
   );
-}
+  const order = rowOrder(t.mode);
+  const tracks = order.map(row => ROW_HEIGHTS[row]).join(' ');
+  explorerEl.style.setProperty('--rows', `repeat(${blocks}, ${tracks} 0.9rem)`);
 
-function paddingBox(bits: string, fate: string): HTMLElement {
-  return el(
-    'div',
-    { className: 'byte' },
-    el('div', { className: 'byte-label' }, 'padding'),
-    el('div', { className: 'bits' }, ...bitCells(bits, () => 'bit pad')),
-    el('div', { className: 'byte-hex' }, fate),
-  );
-}
+  const gridRow = (row: Row, column: number) =>
+    String(Math.floor(column / BLOCK) * 4 + order.indexOf(row) + 1);
+  const place = (node: HTMLElement, row: Row, column: number, span: number) => {
+    node.style.gridColumn = `${(column % BLOCK) + 2} / span ${span}`;
+    node.style.gridRow = gridRow(row, column);
+  };
 
-function step(text: string): HTMLElement {
-  return el('span', { className: 'step' }, text);
-}
-
-function dataDiagram(symbol: DataSymbol, mode: 'encode' | 'decode'): Node[] {
-  const bytes = el(
-    'div',
-    { className: 'bytes' },
-    ...symbol.parts.map(part =>
-      part.kind === 'byte'
-        ? byteBox(part.index, part)
-        : paddingBox(part.bits, mode === 'encode' ? 'added' : 'dropped'),
-    ),
-  );
-  // The symbol's own five bits, with any padding among them marked.
-  const padded = symbol.parts.flatMap(part =>
-    part.bits.split('').map(() => part.kind === 'padding'),
-  );
-  const group = el(
-    'div',
-    { className: 'bits' },
-    ...bitCells(symbol.bits, i => (padded[i] ? 'bit pad' : 'bit used')),
-  );
-  const number = el('span', { className: 'number' }, String(symbol.value));
-  const glyph = el('span', { className: 'glyph' }, symbol.typed);
-  const arrow = el('div', { className: 'flow' }, '↓');
-  return mode === 'encode'
-    ? [
-        bytes,
-        arrow,
-        el(
-          'div',
-          { className: 'group' },
-          group,
-          step('='),
-          number,
-          step('→'),
-          glyph,
-        ),
-      ]
-    : [
-        el(
-          'div',
-          { className: 'group' },
-          glyph,
-          step('→'),
-          number,
-          step('='),
-          group,
-        ),
-        arrow,
-        bytes,
-      ];
-}
-
-function checkDiagram(symbol: ExplainedSymbol, byteCount: number): Node[] {
-  const bytes = byteCount === 1 ? '1 byte' : `${byteCount} bytes`;
-  return [
-    el(
-      'div',
-      { className: 'group' },
-      step(`${bytes} as one number`),
-      step('mod 37 ='),
-      el('span', { className: 'number' }, String(symbol.value)),
-      step('→'),
-      el('span', { className: 'glyph' }, symbol.typed),
-    ),
-  ];
-}
-
-// `announce` is for a selection the reader made: it changes the text inside
-// the live region so a screen reader speaks it. A re-render caused by typing
-// swaps in a fresh region instead, which stays quiet and leaves the result
-// as the only thing announced.
-function showSymbol(state: PlaygroundState, announce: boolean): void {
-  if (explanation === null || explanation.symbols.length === 0) {
-    renderAlphabet(state, null);
-    return;
+  // Row names for every block, for the eye only: each list box has its own.
+  const names = el('div', {});
+  names.setAttribute('aria-hidden', 'true');
+  for (let block = 0; block < blocks; block++) {
+    for (const row of order) {
+      const name = el('span', { className: 'row-name' }, ROW_NAMES[row]);
+      name.style.gridColumn = '1';
+      name.style.gridRow = gridRow(row, block * BLOCK);
+      names.append(name);
+    }
   }
-  const symbol = explanation.symbols[selected];
-  diagramEl.replaceChildren(
-    ...(symbol.kind === 'check'
-      ? checkDiagram(symbol, explanation.bytes.length)
-      : dataDiagram(symbol, state.mode)),
-  );
 
-  const text = describeSymbol(explanation, selected, state.mode);
-  if (announce) {
-    explanationText.textContent = text;
-  } else {
-    const fresh = el('p', { className: 'explanation-text', textContent: text });
-    fresh.setAttribute('aria-live', 'polite');
-    explanationText.replaceWith(fresh);
-    explanationText = fresh;
-  }
-  renderAlphabet(state, symbol);
-}
-
-function symbolPicker(state: PlaygroundState, symbols: ExplainedSymbol[]) {
-  const nodes: Node[] = [];
-  let next = 0;
-  symbols.forEach((symbol, i) => {
-    // Decode input can hold hyphens, which sit between symbols unselectable.
-    if (state.mode === 'decode') {
-      for (; next < symbol.position; next++) {
-        const gap = el(
-          'span',
-          { className: 'sym-gap' },
-          state.input.charAt(next),
-        );
-        gap.setAttribute('aria-hidden', 'true');
-        nodes.push(gap);
+  // Bytes alternate tints, and their bits share them.
+  const tintAt: string[] = [];
+  t.bytes
+    .filter(b => b.kind === 'byte')
+    .forEach((b, i) => {
+      for (let bit = b.start; bit < b.start + b.length; bit++) {
+        tintAt[bit] = i % 2 === 0 ? 'tint-a' : 'tint-b';
       }
-      next = symbol.position + 1;
-    }
-    const radio = el('input', {
-      type: 'radio',
-      name: 'explained-symbol',
-      value: String(i),
-      checked: i === selected,
     });
-    if (symbol.kind === 'check') {
-      radio.setAttribute('aria-label', `${symbol.typed}, check symbol`);
+  const symbolStarts = new Set(
+    t.symbols.filter(s => s.kind === 'symbol').map(s => s.start),
+  );
+
+  lists.clear();
+  optionAt.clear();
+  movedTo = null;
+  const layers: HTMLElement[] = [names];
+  for (const row of order) {
+    const list = el('div', { id: `x-${row}`, tabIndex: -1 });
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-orientation', 'horizontal');
+    list.setAttribute('aria-label', ROW_NAMES[row]);
+    const at: HTMLElement[] = [];
+    const add = (node: HTMLElement, start: number, length: number) => {
+      node.id = `x-${row}-${list.childElementCount}`;
+      node.setAttribute('role', 'option');
+      node.dataset.row = row;
+      node.dataset.bit = String(start);
+      node.dataset.length = String(length);
+      node.setAttribute('aria-label', labelFor(t, { row, bit: start }));
+      list.append(node);
+      for (let bit = start; bit < start + Math.max(length, 1); bit++) {
+        at[bit] = node;
+      }
+    };
+
+    if (row === 'bits') {
+      t.bits.forEach((bit, i) => {
+        const classes = ['bit'];
+        if (bit.kind === 'padding') classes.push('pad');
+        else if (bit.kind === 'fill') classes.push('fill');
+        else classes.push(tintAt[i]);
+        if (symbolStarts.has(i) && (offset + i) % BLOCK !== 0) {
+          classes.push('first');
+        }
+        const node = el('div', { className: `xi ${classes.join(' ')}` });
+        node.textContent = String(bit.value);
+        place(node, row, offset + i, 1);
+        add(node, i, 1);
+      });
+    } else if (row === 'symbols') {
+      for (const s of t.symbols) {
+        let node: HTMLElement;
+        if (s.kind === 'fill') {
+          node = itemNode('fill', s.length >= 3 ? 'fill' : '');
+          place(node, row, offset + s.start, s.length);
+        } else if (s.kind === 'check') {
+          node = itemNode('check', s.typed);
+          place(node, row, checkColumn, CHECK_WIDTH);
+        } else {
+          node = itemNode(
+            s.hyphenBefore ? 'hyphen' : '',
+            s.typed,
+            String(s.value),
+          );
+          place(node, row, offset + s.start, s.length);
+        }
+        add(node, s.start, s.length);
+      }
+    } else {
+      for (const b of t.bytes) {
+        const node =
+          b.kind === 'padding'
+            ? itemNode('pad', b.length >= 2 ? 'pad' : '')
+            : b.char === null
+            ? itemNode(tintAt[b.start], hexOf(b.value))
+            : itemNode(
+                tintAt[b.start],
+                byteCaption(b) as string,
+                hexOf(b.value),
+              );
+        place(node, row, offset + b.start, b.length);
+        add(node, b.start, b.length);
+      }
     }
-    nodes.push(
-      el(
-        'label',
-        { className: symbol.kind === 'check' ? 'sym check' : 'sym' },
-        radio,
-        el('span', {}, symbol.typed),
-      ),
-    );
-  });
-  return nodes;
+    layers.push(list);
+    lists.set(row, list);
+    optionAt.set(row, at);
+  }
+  explorerEl.replaceChildren(...layers);
 }
 
-function renderExplainer(
+function optionOver(row: Row, bit: number): HTMLElement {
+  const at = optionAt.get(row) as HTMLElement[];
+  return at[Math.min(bit, at.length - 1)];
+}
+
+// Points every row at the item over the cursor's bit, marks what the current
+// item shares bits with, and lights its symbol in the alphabet. `spoken`
+// replaces the current item's label with what a move should say.
+function syncExplorer(focus: boolean, spoken?: string): void {
+  const t = table as BitTable;
+  if (movedTo !== null) {
+    movedTo.setAttribute(
+      'aria-label',
+      labelFor(t, {
+        row: movedTo.dataset.row as Row,
+        bit: Number(movedTo.dataset.bit),
+      }),
+    );
+    movedTo = null;
+  }
+  const current = optionOver(cursor.row, cursor.bit);
+  if (spoken !== undefined) {
+    current.setAttribute('aria-label', spoken);
+    movedTo = current;
+  }
+  for (const [row, list] of lists) {
+    list.tabIndex = row === cursor.row ? 0 : -1;
+    list.setAttribute('aria-activedescendant', optionOver(row, cursor.bit).id);
+  }
+
+  for (const node of Array.from(explorerEl.querySelectorAll('.cur, .rel'))) {
+    node.classList.remove('cur', 'rel');
+  }
+  const start = Number(current.dataset.bit);
+  const length = Number(current.dataset.length);
+  const related = new Set<HTMLElement>();
+  if (length === 0) {
+    // The check symbol is worked out from all of the bytes.
+    for (const node of Array.from(
+      (lists.get('bytes') as HTMLElement).children,
+    )) {
+      related.add(node as HTMLElement);
+    }
+  } else {
+    for (const row of lists.keys()) {
+      for (let bit = start; bit < start + length; bit++) {
+        related.add(optionOver(row, bit));
+      }
+    }
+  }
+  related.delete(current);
+  for (const node of related) node.classList.add('rel');
+  current.classList.add('cur');
+
+  if (focus) {
+    const list = lists.get(cursor.row) as HTMLElement;
+    if (document.activeElement !== list) list.focus();
+    current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  const symbol = t.symbols.find(s =>
+    s.length === 0
+      ? cursor.bit === s.start && cursor.row === 'symbols'
+      : cursor.bit >= s.start && cursor.bit < s.start + s.length,
+  );
+  renderAlphabet(
+    tableState as PlaygroundState,
+    symbol === undefined || symbol.kind === 'fill' ? null : symbol,
+  );
+}
+
+function renderExplorer(
   state: PlaygroundState,
   result: RunResult | null,
 ): void {
@@ -335,36 +408,84 @@ function renderExplainer(
     state.input,
     ok,
   ]);
-  if (key === explainerKey) return;
-  explainerKey = key;
+  if (key === explorerKey) return;
+  explorerKey = key;
 
-  // Count the symbols the picker would show: hyphens in decode input aren't
-  // symbols. Valid input is otherwise one symbol per character.
-  const size = !result?.ok
+  // Hyphens in decode input aren't symbols.
+  const symbols = !result?.ok
     ? 0
     : result.mode === 'encode'
     ? result.output.length
     : state.input.replace(/-/g, '').length;
-  const tooLong = size > MAX_EXPLAINED;
-  explanation = ok && !tooLong ? explain(state) : null;
-  const count = explanation === null ? 0 : explanation.symbols.length;
-
-  explainerEl.hidden = !ok || (!tooLong && count === 0);
+  const tooLong = symbols > MAX_SYMBOLS;
+  const previous = table;
+  table = ok && !tooLong ? bitTable(state) : null;
+  tableState = state;
+  explainerEl.hidden = !ok || (!tooLong && table === null);
   explainerNote.hidden = !tooLong;
-  explainerBody.hidden = count === 0;
-  if (explanation === null || count === 0) {
-    symbolsEl.replaceChildren();
-    showSymbol(state, false);
+  explainerBody.hidden = table === null;
+  if (table === null) {
+    explorerEl.replaceChildren();
+    lists.clear();
+    optionAt.clear();
+    movedTo = null;
+    renderAlphabet(state, null);
     return;
   }
+  // Keep the reader's place while they type; start on the input row again
+  // when the direction flips.
+  cursor =
+    previous === null || previous.mode !== table.mode
+      ? startCursor(table)
+      : clampCursor(table, cursor);
+  buildExplorer(state, table);
+  syncExplorer(false);
+}
 
-  selected = Math.min(selected, count - 1);
-  pickerLegend.textContent =
-    state.mode === 'encode'
-      ? 'Pick a symbol to see which bits made it.'
-      : 'Pick a symbol to see where its bits go.';
-  symbolsEl.replaceChildren(...symbolPicker(state, explanation.symbols));
-  showSymbol(state, false);
+let audio: AudioContext | null = null;
+let lastBump = 0;
+
+// A short sine blip, `delay` seconds from now.
+function tone(frequency: number, delay: number, length: number): void {
+  try {
+    if (audio === null) audio = new AudioContext();
+    if (audio.state === 'suspended') void audio.resume();
+    const oscillator = audio.createOscillator();
+    const gain = audio.createGain();
+    const at = audio.currentTime + delay;
+    oscillator.frequency.value = frequency;
+    gain.gain.setValueAtTime(0.22, at);
+    gain.gain.exponentialRampToValueAtTime(0.001, at + length);
+    oscillator.connect(gain).connect(audio.destination);
+    oscillator.start(at);
+    oscillator.stop(at + length + 0.01);
+  } catch {
+    // No audio: stay silent, as a native list does.
+  }
+}
+
+// The end of a row is a high tone, above the boundary clicks: a low one was
+// lost under VoiceOver's speech. Spoken, the message queued behind the item
+// still being read; as an assertive live region it was often not read at all.
+function bump(): void {
+  const now = performance.now();
+  if (now - lastBump < 150) return;
+  lastBump = now;
+  tone(2100, 0, 0.08);
+}
+
+// Stepping along the bits, a high click marks a new symbol and a lower one a
+// new byte (padding and fill count as their own), so the boundaries can be
+// heard as well as read.
+function boundaryClicks(from: number, to: number): void {
+  let delay = 0;
+  if (optionOver('symbols', from) !== optionOver('symbols', to)) {
+    tone(1400, 0, 0.05);
+    delay = 0.07;
+  }
+  if (optionOver('bytes', from) !== optionOver('bytes', to)) {
+    tone(700, delay, 0.05);
+  }
 }
 
 // ---- Code -------------------------------------------------------------
@@ -577,7 +698,7 @@ function update(): void {
   lastResult = result;
   renderControls(state);
   renderResult(state, result);
-  renderExplainer(state, result);
+  renderExplorer(state, result);
   renderSnippet(state);
 
   const hash = toHash(state).replace(/^#/, '');
@@ -632,20 +753,31 @@ inputEl.addEventListener('keydown', event => {
   if (event.key === 'Enter' && readForm().mode === 'decode')
     event.preventDefault();
 });
-// The picker's radios sit outside the form, so they don't re-run the encoder.
-symbolsEl.addEventListener('change', event => {
-  selected = Number((event.target as HTMLInputElement).value);
-  showSymbol(readForm(), true);
-});
-// Radios already move with the arrow keys; Home and End reach the ends of a
-// long string.
-symbolsEl.addEventListener('keydown', event => {
-  if (event.key !== 'Home' && event.key !== 'End') return;
-  const radios = symbolsEl.querySelectorAll<HTMLInputElement>('input');
-  const target = radios[event.key === 'Home' ? 0 : radios.length - 1];
+explorerEl.addEventListener('keydown', event => {
+  if (table === null || !KEYS.has(event.key)) return;
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
-  target.focus();
-  if (!target.checked) target.click();
+  const moved = move(table, cursor, event.key as Key);
+  if ('edge' in moved) {
+    bump();
+    return;
+  }
+  if (
+    cursor.row === 'bits' &&
+    (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+  ) {
+    boundaryClicks(cursor.bit, moved.cursor.bit);
+  }
+  cursor = moved.cursor;
+  syncExplorer(true, moved.label);
+});
+explorerEl.addEventListener('click', event => {
+  const option = (event.target as HTMLElement).closest<HTMLElement>(
+    '[role="option"]',
+  );
+  if (option === null || table === null) return;
+  cursor = { row: option.dataset.row as Row, bit: Number(option.dataset.bit) };
+  syncExplorer(true);
 });
 window.addEventListener('hashchange', () => {
   writeForm(fromHash(location.hash));

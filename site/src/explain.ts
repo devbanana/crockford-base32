@@ -2,8 +2,8 @@ import { Buffer } from 'buffer';
 import { CrockfordBase32 } from '../../src/index';
 import { PlaygroundState, run } from './playground';
 
-const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-const CHECK_ALPHABET = `${ALPHABET}*~$=U`;
+export const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+export const CHECK_ALPHABET = `${ALPHABET}*~$=U`;
 
 export type ExplainedPart =
   | { kind: 'byte'; index: number; start: number; bits: string }
@@ -37,7 +37,7 @@ export type Explanation = {
 
 type Bytes = Explanation['bytes'];
 
-function labelBytes(bytes: Buffer, text: string | null): Bytes {
+export function labelBytes(bytes: Buffer, text: string | null): Bytes {
   const labels: Bytes = Array.from(bytes, value => ({ value, char: null }));
   if (text === null) return labels;
   let offset = 0;
