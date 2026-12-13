@@ -13,8 +13,6 @@ import {
 } from './explorer';
 import {
   characterCount,
-  convertFile,
-  convertInput,
   downloadName,
   errorExcerpt,
   fromHash,
@@ -24,6 +22,7 @@ import {
   snippet,
   sourceText,
   spacedHex,
+  switchFormat,
   switchMode,
   toHash,
   whitespaceName,
@@ -1013,14 +1012,10 @@ form.addEventListener('input', event => {
   if (target.name === 'mode') {
     writeForm(switchMode(current, lastResult));
   }
-  // Switching format keeps the same bytes when the new format can show them.
+  // Switching format keeps the encoded output the same: input is rewritten in
+  // the new format, or carried into File as an in-memory file.
   if (target.name === 'format') {
-    const to = readForm().format;
-    // The file itself stays chosen, so switching back to File restores it.
-    inputEl.value =
-      current.format === 'file' && current.file !== null
-        ? convertFile(current.file.bytes, to)
-        : convertInput(current.input, current.format, to);
+    writeForm(switchFormat(current, readForm().format));
   }
   current = readForm();
   update();

@@ -11,6 +11,7 @@ import {
   run,
   snippet,
   sourceText,
+  switchFormat,
   switchMode,
   whitespaceName,
   toHash,
@@ -803,6 +804,35 @@ describe('URL hash state', () => {
     expect(fromHash('#mode=sideways&variant=rot13&format=octal')).toEqual(
       defaultState,
     );
+  });
+
+  describe('past 8192 characters', () => {
+    // Settings that come after the input in the hash, to show they survive.
+    const settings: Partial<PlaygroundState> = {
+      mode: 'decode',
+      checksum: true,
+      strict: true,
+    };
+    const base = toHash(state({ ...settings, input: '' })).length;
+
+    it('keeps input that makes a hash of exactly 8192 characters', () => {
+      const s = state({ ...settings, input: '0'.repeat(8192 - base) });
+      expect(toHash(s).replace(/^#/, '')).toHaveLength(8192);
+      expect(fromHash(toHash(s))).toEqual(s);
+    });
+
+    it('records only the settings when the input would go past it', () => {
+      const s = state({ ...settings, input: '0'.repeat(8193 - base) });
+      expect(toHash(s).length).toBe(base);
+      expect(fromHash(toHash(s))).toEqual(state({ ...settings, input: '' }));
+    });
+
+    it('counts the input as percent-encoded, not as typed', () => {
+      // Each é is 6 characters in the hash: %C3%A9.
+      const s = state({ input: 'é'.repeat(2000) });
+      expect(s.input.length).toBeLessThan(8192);
+      expect(fromHash(toHash(s))).toEqual(state({ input: '' }));
+    });
   });
 });
 
@@ -1614,5 +1644,168 @@ describe('whitespaceName', () => {
     for (const text of ['U', '😀', '*', '_', '']) {
       expect(whitespaceName(text)).toBeNull();
     }
+  });
+});
+
+describe('switchFormat', () => {
+  const file = (name: string, values: string | number[]) => ({
+    name,
+    bytes: Uint8Array.from(
+      typeof values === 'string' ? Buffer.from(values) : values,
+    ),
+  });
+  const photo = file('photo.jpg', 'Hi');
+
+  it('leaves the state alone when the format does not change', () => {
+    const s = state({ format: 'hex', input: ' 0x48 65 ', file: photo });
+    expect(switchFormat(s, 'hex')).toEqual(s);
+  });
+
+  describe('between typed formats', () => {
+    it('rewrites the input as convertInput does', () => {
+      const s = state({ format: 'text', input: 'Hello', checksum: true });
+      expect(switchFormat(s, 'hex')).toEqual({
+        ...s,
+        format: 'hex',
+        input: '48 65 6C 6C 6F',
+      });
+      expect(switchFormat(s, 'number')).toEqual({
+        ...s,
+        format: 'number',
+        input: '310939249775',
+      });
+    });
+
+    it('keeps a chosen file for switching back to File later', () => {
+      const s = state({ format: 'text', input: 'Hi', file: photo });
+      expect(switchFormat(s, 'hex').file).toBe(photo);
+    });
+  });
+
+  describe('to File', () => {
+    it('makes a file of the typed bytes, named for what they are', () => {
+      expect(
+        switchFormat(state({ format: 'text', input: 'Hello' }), 'file'),
+      ).toEqual(
+        state({ format: 'file', input: '', file: file('input.txt', 'Hello') }),
+      );
+      expect(
+        switchFormat(state({ format: 'hex', input: '00 a9' }), 'file').file,
+      ).toEqual(file('input.bin', [0, 0xa9]));
+      expect(
+        switchFormat(state({ format: 'number', input: '256' }), 'file').file,
+      ).toEqual(file('input.bin', [1, 0]));
+      expect(
+        switchFormat(state({ format: 'number', input: '0' }), 'file').file,
+      ).toEqual(file('input.bin', [0]));
+    });
+
+    it.each<[string, Partial<PlaygroundState>]>([
+      ['text', { format: 'text', input: 'héllo 😀' }],
+      ['hex', { format: 'hex', input: '00 00 A9 FF' }],
+      ['an integer', { format: 'number', input: '12345678901234567890' }],
+      [
+        'text with a checksum',
+        { format: 'text', input: 'Hello', checksum: true },
+      ],
+      ['hex with ULID', { format: 'hex', input: 'FF', variant: 'ulid' }],
+    ])('keeps the encoded output of %s the same', (_, overrides) => {
+      const s = state(overrides);
+      const output = run(s);
+      expect(output).toMatchObject({ ok: true });
+      expect(run(switchFormat(s, 'file'))).toEqual(output);
+    });
+
+    it('chooses no file when nothing valid is typed', () => {
+      for (const s of [
+        state({ format: 'text', input: '' }),
+        state({ format: 'hex', input: '  ' }),
+        state({ format: 'hex', input: 'zz' }),
+        state({ format: 'number', input: '-1' }),
+      ]) {
+        expect(switchFormat(s, 'file')).toEqual({
+          ...s,
+          format: 'file',
+          input: '',
+          file: null,
+        });
+      }
+    });
+
+    describe('with a file chosen earlier', () => {
+      it('restores it while the input holds the same bytes', () => {
+        const s = state({ format: 'hex', input: '48 69', file: photo });
+        expect(switchFormat(s, 'file')).toEqual(
+          state({ format: 'file', input: '', file: photo }),
+        );
+        // Retyped differently, but still the same bytes.
+        expect(switchFormat({ ...s, input: '0x4869' }, 'file').file).toBe(
+          photo,
+        );
+        expect(
+          switchFormat(
+            state({ format: 'text', input: 'Hi', file: photo }),
+            'file',
+          ).file,
+        ).toBe(photo);
+      });
+
+      it('restores it when the input is empty or invalid', () => {
+        // A file too large, or not printable, to show converts to empty input.
+        for (const input of ['', 'zz', '4']) {
+          expect(
+            switchFormat(state({ format: 'hex', input, file: photo }), 'file')
+              .file,
+          ).toBe(photo);
+        }
+      });
+
+      it('replaces it with the input once the input holds other bytes', () => {
+        const s = state({ format: 'text', input: 'Hi there', file: photo });
+        expect(switchFormat(s, 'file').file).toEqual(
+          file('input.txt', 'Hi there'),
+        );
+        expect(
+          switchFormat(
+            state({ format: 'hex', input: '48', file: photo }),
+            'file',
+          ).file,
+        ).toEqual(file('input.bin', [0x48]));
+      });
+    });
+  });
+
+  describe('from File', () => {
+    it('shows the file in the new format and keeps it chosen', () => {
+      const s = state({ format: 'file', file: file('greeting', 'Hello') });
+      expect(switchFormat(s, 'text')).toEqual({
+        ...s,
+        format: 'text',
+        input: 'Hello',
+      });
+      expect(switchFormat(s, 'hex')).toEqual({
+        ...s,
+        format: 'hex',
+        input: '48 65 6C 6C 6F',
+      });
+    });
+
+    it('clears the input when no file is chosen', () => {
+      const s = state({ format: 'file', input: '', file: null });
+      expect(switchFormat(s, 'text')).toEqual({ ...s, format: 'text' });
+    });
+
+    it('round-trips typed input through File', () => {
+      for (const [format, input] of [
+        ['text', 'Hello'],
+        ['hex', 'FF FE'],
+        ['number', '256'],
+      ] as const) {
+        const s = state({ format, input });
+        const back = switchFormat(switchFormat(s, 'file'), format);
+        expect(back.input).toBe(input);
+        expect(run(back)).toEqual(run(s));
+      }
+    });
   });
 });

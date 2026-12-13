@@ -123,6 +123,15 @@ function parseInput(
   return Buffer.from(hex, 'hex');
 }
 
+/** Parsed input as bytes: an integer as its fewest big-endian bytes. */
+function bytesOf(parsed: Buffer | bigint): Buffer {
+  if (typeof parsed !== 'bigint') {
+    return parsed;
+  }
+  const hex = parsed.toString(16);
+  return Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, 'hex');
+}
+
 /**
  * Rewrites the input in another format so the encoded output stays the same.
  * Returns '' when the bytes cannot be shown exactly in the new format.
@@ -140,13 +149,7 @@ export function convertInput(
   if (parsed === null || (typeof parsed === 'object' && 'error' in parsed)) {
     return '';
   }
-  let bytes: Buffer;
-  if (typeof parsed === 'bigint') {
-    const hex = parsed.toString(16);
-    bytes = Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, 'hex');
-  } else {
-    bytes = parsed;
-  }
+  const bytes = bytesOf(parsed);
 
   return formatBytes(bytes, to);
 }
@@ -480,23 +483,33 @@ function hiddenInput(state: PlaygroundState): boolean {
     : state.source === 'file';
 }
 
+// Past this, a link is too long to share in chat or email. (The hash never
+// reaches the server, so server URL limits don't apply.)
+const MAX_HASH_LENGTH = 8192;
+
 export function toHash(state: PlaygroundState): string {
-  const params = new URLSearchParams({
-    mode: state.mode,
-    variant: state.variant,
-    format: state.format,
-    input: hiddenInput(state) ? '' : state.input,
-  });
-  if (state.source !== defaultState.source) {
-    params.set('source', state.source);
-  }
-  if (state.checksum) {
-    params.set('checksum', '1');
-  }
-  if (state.strict) {
-    params.set('strict', '1');
-  }
-  return params.toString();
+  const build = (input: string): string => {
+    const params = new URLSearchParams({
+      mode: state.mode,
+      variant: state.variant,
+      format: state.format,
+      input,
+    });
+    if (state.source !== defaultState.source) {
+      params.set('source', state.source);
+    }
+    if (state.checksum) {
+      params.set('checksum', '1');
+    }
+    if (state.strict) {
+      params.set('strict', '1');
+    }
+    return params.toString();
+  };
+
+  const hash = build(hiddenInput(state) ? '' : state.input);
+  // Keep the settings and drop the input when it would make the hash too long.
+  return hash.length > MAX_HASH_LENGTH ? build('') : hash;
 }
 
 function choice<T extends string>(
@@ -603,6 +616,48 @@ export function switchMode(
   return bytes.length <= MAX_HEX_BYTES
     ? { ...next, format: 'hex', input: formatBytes(bytes, 'hex') }
     : asFile;
+}
+
+/**
+ * The state after choosing another input format. Typed input is rewritten so
+ * the encoded output stays the same; a chosen file is kept for coming back.
+ */
+export function switchFormat(
+  state: PlaygroundState,
+  format: PlaygroundState['format'],
+): PlaygroundState {
+  if (format === state.format) {
+    return state;
+  }
+  if (format !== 'file') {
+    return {
+      ...state,
+      format,
+      input:
+        state.format === 'file'
+          ? state.file === null
+            ? ''
+            : convertFile(state.file.bytes, format)
+          : convertInput(state.input, state.format, format),
+    };
+  }
+
+  const next: PlaygroundState = { ...state, format, input: '' };
+  const parsed = parseInput(state);
+  if (parsed === null || (typeof parsed === 'object' && 'error' in parsed)) {
+    return next;
+  }
+  const bytes = bytesOf(parsed);
+  if (state.file !== null && bytes.equals(state.file.bytes)) {
+    return next;
+  }
+  return {
+    ...next,
+    file: {
+      name: state.format === 'text' ? 'input.txt' : 'input.bin',
+      bytes: Uint8Array.from(bytes),
+    },
+  };
 }
 
 /** Names a whitespace or invisible character, or null if it can be seen. */
