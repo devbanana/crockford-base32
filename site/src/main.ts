@@ -44,8 +44,6 @@ const cellsEl = document.getElementById('cells') as HTMLOListElement;
 const checkCellsEl = document.getElementById('check-cells') as HTMLOListElement;
 const alphabetNote = document.getElementById('alphabet-note') as HTMLElement;
 const explainerEl = document.getElementById('explainer') as HTMLElement;
-const explainerNote = document.getElementById('explainer-note') as HTMLElement;
-const explainerBody = document.getElementById('explainer-body') as HTMLElement;
 const explorerEl = document.getElementById('explorer') as HTMLElement;
 const codeEl = document.getElementById('code') as HTMLElement;
 const snippetEl = document.getElementById('snippet') as HTMLElement;
@@ -445,9 +443,8 @@ function renderExplorer(
   const previous = table;
   table = ok && !tooLong ? bitTable(state) : null;
   tableState = state;
-  explainerEl.hidden = !ok || (!tooLong && table === null);
-  explainerNote.hidden = !tooLong;
-  explainerBody.hidden = table === null;
+  // Past the limit the diagram is too long to follow, so the section goes.
+  explainerEl.hidden = table === null;
   if (table === null) {
     explorerEl.replaceChildren();
     lists.clear();
@@ -659,58 +656,74 @@ function hexBytes(hex: string): Uint8Array {
   return bytes;
 }
 
-// Long results show only their start: millions of characters on the page
-// would freeze it. Copy and Download still get everything.
-const SHOW_CHARS = 2000;
+// Results longer than the bit explorer's limit show only a preview: millions
+// of characters would freeze the page and take minutes to hear. Copy and
+// Download still get everything. 200 symbols hold 1,000 bits, or 125 bytes.
+const PREVIEW_CHARS = MAX_SYMBOLS;
+const PREVIEW_BYTES = (MAX_SYMBOLS * 5) / 8;
 
-function more(count: number, unit: string): HTMLElement {
+function isLarge(text: string): boolean {
+  return text.length > PREVIEW_CHARS;
+}
+
+/** The number of characters, counting a surrogate pair once. */
+function characterCount(text: string): number {
+  let count = text.length;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) count--;
+  }
+  return count;
+}
+
+function count(n: number, unit: string): string {
+  return `${n.toLocaleString()} ${n === 1 ? unit : `${unit}s`}`;
+}
+
+function previewNote(rest: number, unit: string): HTMLElement {
   return el(
     'span',
-    { className: 'more' },
-    ` …and ${count.toLocaleString()} more ${unit}`,
+    { className: 'preview-note' },
+    `… (+${count(rest, `more ${unit}`)})`,
   );
 }
 
-function clip(text: string): Node[] {
-  if (text.length <= SHOW_CHARS) return [document.createTextNode(text)];
-  let end = SHOW_CHARS;
-  // Don't split a character made of two UTF-16 code units.
-  const code = text.charCodeAt(end - 1);
-  if (code >= 0xd800 && code <= 0xdbff) end--;
+function preview(text: string): Node[] {
+  if (!isLarge(text)) return [document.createTextNode(text)];
+  const total = characterCount(text);
+  if (total <= PREVIEW_CHARS) return [document.createTextNode(text)];
+  const shown = Array.from(text.slice(0, 2 * PREVIEW_CHARS))
+    .slice(0, PREVIEW_CHARS)
+    .join('');
   return [
-    document.createTextNode(text.slice(0, end)),
-    more(text.length - end, 'characters'),
+    document.createTextNode(shown),
+    previewNote(total - PREVIEW_CHARS, 'character'),
   ];
 }
 
-/** Hex as spaced byte pairs, clipped to the first SHOW_CHARS / 2 bytes. */
-function clipHex(hex: string): Node[] {
-  const shown = Math.min(hex.length, SHOW_CHARS);
-  const spaced = hex.slice(0, shown).replace(/(..)(?!$)/g, '$1 ');
-  const rest = (hex.length - shown) / 2;
-  return rest === 0
+/** Hex as spaced byte pairs, previewing the first PREVIEW_BYTES bytes. */
+function previewHex(hex: string): Node[] {
+  const total = hex.length / 2;
+  const spaced = hex.slice(0, 2 * PREVIEW_BYTES).replace(/(..)(?!$)/g, '$1 ');
+  return total <= PREVIEW_BYTES
     ? [document.createTextNode(spaced)]
-    : [document.createTextNode(spaced), more(rest, 'bytes')];
+    : [
+        document.createTextNode(spaced),
+        previewNote(total - PREVIEW_BYTES, 'byte'),
+      ];
 }
 
-function fact(
-  term: string,
-  value: string | Node[] | null,
-  absent = '',
-): Node[] {
-  const dd =
-    value === null
-      ? el('dd', { className: 'absent' }, absent)
-      : el(
-          'dd',
-          {},
-          ...(value === ''
-            ? [el('span', { className: 'absent' }, '(empty)')]
-            : typeof value === 'string'
-            ? [value]
-            : value),
-        );
-  return [el('dt', {}, term), dd];
+function resultHead(summary: string, ...actions: Node[]): HTMLElement {
+  return el(
+    'div',
+    { className: 'result-head' },
+    el('span', { className: 'summary' }, summary),
+    el('div', { className: 'actions' }, ...actions),
+  );
+}
+
+function fact(term: string, value: Node[]): Node[] {
+  return [el('dt', {}, term), el('dd', {}, ...value)];
 }
 
 let renderedKey = '';
@@ -730,35 +743,33 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
   resultEl.replaceChildren();
 
   if (result === null) {
-    resultEl.append(
-      el(
-        'p',
-        { className: 'empty' },
-        state.mode === 'encode'
-          ? state.format === 'file'
-            ? state.file === null
-              ? 'Choose a file above to see it encoded.'
-              : 'This file is empty, so it encodes to an empty string.'
-            : 'Type something above to see it encoded.'
-          : 'Type or paste a Base32 string above to decode it.',
-      ),
-    );
+    const message =
+      state.mode === 'encode'
+        ? state.format === 'file'
+          ? state.file === null
+            ? 'Choose a file above to see it encoded.'
+            : 'This file is empty, so it encodes to an empty string.'
+          : 'Type something above to see it encoded.'
+        : 'Type or paste a Base32 string above to decode it.';
+    resultEl.append(el('p', { className: 'empty' }, message));
     return;
   }
 
   if (!result.ok) {
+    const title = result.name ?? "Can't read this input";
     const box = el(
       'div',
       { className: 'error' },
-      el('h2', {}, result.name ?? "Can't read this input"),
+      el('h2', {}, title),
       el('p', {}, result.message),
     );
     if (result.highlight) {
       // Show only the text around the bad character: long input would
       // otherwise fill screens with an echo of itself.
       const excerpt = errorExcerpt(state.input, result.highlight);
+      const at = `At character ${excerpt.position.toLocaleString()}:`;
       box.append(
-        el('p', {}, `At character ${excerpt.position.toLocaleString()}:`),
+        el('p', {}, at),
         el(
           'p',
           { className: 'echo' },
@@ -773,55 +784,52 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
   }
 
   if (result.mode === 'encode') {
+    const characters = count(characterCount(result.output), 'character');
+    const large = isLarge(result.output);
+    const [shown, ...note] = preview(result.output);
     resultEl.append(
-      el(
-        'div',
-        { className: 'encoded' },
-        el('output', {}, ...clip(result.output)),
-        el(
-          'div',
-          { className: 'actions' },
-          copyButton(result.output),
-          downloadButton(
-            'Download',
-            downloadName(state),
-            () => result.output,
-            'text/plain',
-          ),
+      resultHead(
+        characters,
+        copyButton(result.output),
+        downloadButton(
+          'Download',
+          downloadName(state),
+          () => result.output,
+          'text/plain',
         ),
       ),
+      // Short output is the headline; long output reads as data.
+      el('output', { className: large ? 'preview' : 'encoded' }, shown),
+      ...note,
     );
     return;
   }
 
-  const bytes = `${result.byteLength} ${
-    result.byteLength === 1 ? 'byte' : 'bytes'
-  }`;
+  const bytes = count(result.byteLength, 'byte');
+  // Show only what tells the reader something: text only when the bytes are
+  // printable, and the integer only while it stays a few lines long. Text
+  // comes first: when the bytes read as text, that's what they are.
   resultEl.append(
-    el(
-      'dl',
-      { className: 'facts' },
-      ...fact('Hex', clipHex(result.hex)),
-      ...fact(
-        'Text',
-        result.text === null ? null : clip(result.text),
-        'Not printable UTF-8',
-      ),
-      ...fact('Integer', result.number, 'Too large to show'),
-      ...fact('Length', bytes),
-      ...(result.canonical === null
-        ? []
-        : fact('Canonical form', clip(result.canonical))),
-    ),
-    el(
-      'div',
-      { className: 'actions' },
+    resultHead(
+      bytes,
       downloadButton(
-        'Download bytes',
+        'Download',
         downloadName(state),
         () => hexBytes(result.hex),
         'application/octet-stream',
       ),
+    ),
+    el(
+      'dl',
+      { className: 'facts' },
+      ...(result.text === null ? [] : fact('Text', preview(result.text))),
+      ...fact('Hex', previewHex(result.hex)),
+      ...(result.number !== null && result.byteLength <= PREVIEW_BYTES
+        ? fact('Integer', [document.createTextNode(result.number)])
+        : []),
+      ...(result.canonical === null
+        ? []
+        : fact('Canonical form', preview(result.canonical))),
     ),
   );
 }

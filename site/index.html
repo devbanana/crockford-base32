@@ -339,14 +339,8 @@
         margin: 0;
         color: var(--muted);
       }
-      .encoded {
-        display: flex;
-        align-items: flex-start;
-        gap: 0.75rem;
-      }
-      .encoded output {
-        flex: 1;
-        min-width: 0;
+      output.encoded {
+        display: block;
         font: 600 clamp(1.5rem, 5vw, 2.25rem) / 1.25 var(--mono);
         letter-spacing: 0.04em;
         overflow-wrap: anywhere;
@@ -369,14 +363,27 @@
         flex: none;
         gap: 0.5rem;
       }
-      .facts + .actions {
-        margin-top: 1rem;
+      .result-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem 1rem;
+        margin-bottom: 0.75rem;
       }
-      .more {
+      .summary {
+        font-weight: 600;
+      }
+      /* Long output reads as data, not a headline. */
+      output.preview {
+        display: block;
+        font: 500 1rem/1.5 var(--mono);
+        overflow-wrap: anywhere;
+      }
+      .preview-note {
         color: var(--muted);
         font: 400 0.875rem/1.4 var(--sans);
-        letter-spacing: normal;
-        white-space: nowrap;
+        user-select: none;
       }
       .facts {
         display: grid;
@@ -395,12 +402,6 @@
         font-size: 1.125rem;
         overflow-wrap: anywhere;
         white-space: pre-wrap;
-      }
-      .facts dd.absent {
-        font-family: var(--sans);
-        font-size: 0.9375rem;
-        color: var(--muted);
-        white-space: normal;
       }
       .error {
         padding: 0.9rem 1rem;
@@ -764,10 +765,7 @@
         hidden
       >
         <h2 id="explainer-heading" class="label">Bits</h2>
-        <p class="explainer-note" id="explainer-note" hidden>
-          This view covers results of up to 200 symbols.
-        </p>
-        <div id="explainer-body">
+        <div>
           <p class="explainer-note">
             Select a byte, bit, or symbol to see how they connect. Arrow keys
             move along a row; Up and Down change rows on the same bit.
