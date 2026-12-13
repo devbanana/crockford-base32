@@ -296,6 +296,30 @@
         outline-offset: 0;
         border-color: var(--focus);
       }
+      /* File input */
+      .drop {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem 1rem;
+        min-height: 5.5rem;
+        padding: 0.75rem 0.9rem;
+        border: 1px dashed var(--rule);
+        border-radius: 6px;
+        background: var(--surface);
+      }
+      .drop.dragging {
+        border-color: var(--focus);
+        border-style: solid;
+      }
+      .drop input {
+        font: 400 1rem/1.4 var(--sans);
+        color: var(--ink);
+      }
+      .drop-hint {
+        margin: 0;
+        color: var(--muted);
+      }
       /* Holds its height while the button hides, so the page doesn't jump. */
       .input-actions {
         display: flex;
@@ -337,6 +361,20 @@
       }
       button:hover {
         border-color: var(--muted);
+      }
+      .actions {
+        display: flex;
+        flex: none;
+        gap: 0.5rem;
+      }
+      .facts + .actions {
+        margin-top: 1rem;
+      }
+      .more {
+        color: var(--muted);
+        font: 400 0.875rem/1.4 var(--sans);
+        letter-spacing: normal;
+        white-space: nowrap;
       }
       .facts {
         display: grid;
@@ -671,6 +709,11 @@
                   >Integer</span
                 ></label
               >
+              <label
+                ><input type="radio" name="format" value="file" /><span
+                  >File</span
+                ></label
+              >
             </div>
           </fieldset>
 
@@ -689,6 +732,13 @@
         </div>
         <p class="hint" id="hint"></p>
 
+        <div class="file-area" id="file-area" hidden>
+          <label class="label" for="file">File to encode, up to 10 MB</label>
+          <div class="drop" id="drop">
+            <input type="file" id="file" />
+            <p class="drop-hint" aria-hidden="true">or drop a file here</p>
+          </div>
+        </div>
         <label class="label" for="input" id="input-label">Text to encode</label>
         <textarea
           id="input"

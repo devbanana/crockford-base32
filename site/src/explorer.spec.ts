@@ -200,6 +200,21 @@ describe('label', () => {
       );
     });
 
+    it('names file bytes by hex, as for hex input', () => {
+      const fromFile = table({
+        format: 'file',
+        file: { name: 'a.txt', bytes: Uint8Array.from([0x48]) },
+        variant: 'ulid',
+      });
+      const fromHex = table({ format: 'hex', input: '48', variant: 'ulid' });
+      expect(label(fromFile, at('bytes', 2))).toBe(
+        label(fromHex, at('bytes', 2)),
+      );
+      expect(label(fromFile, at('symbols', 0))).toBe(
+        label(fromHex, at('symbols', 0)),
+      );
+    });
+
     it('names bytes by hex when there is no text', () => {
       const ulid = table({ format: 'hex', input: '48', variant: 'ulid' });
       expect(label(ulid, at('symbols', 0))).toBe(

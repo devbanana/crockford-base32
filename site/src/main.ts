@@ -13,6 +13,7 @@ import {
 } from './explorer';
 import {
   convertInput,
+  downloadName,
   fromHash,
   PlaygroundState,
   run,
@@ -29,6 +30,9 @@ const EXCLUDED: Record<string, string> = { I: '1', L: '1', O: '0', U: '' };
 const form = document.getElementById('form') as HTMLFormElement;
 const inputEl = document.getElementById('input') as HTMLTextAreaElement;
 const clearEl = document.getElementById('clear') as HTMLButtonElement;
+const fileArea = document.getElementById('file-area') as HTMLElement;
+const fileEl = document.getElementById('file') as HTMLInputElement;
+const dropEl = document.getElementById('drop') as HTMLElement;
 const inputLabel = document.getElementById('input-label') as HTMLLabelElement;
 const resultEl = document.getElementById('result') as HTMLElement;
 const hintEl = document.getElementById('hint') as HTMLElement;
@@ -56,12 +60,14 @@ const PLACEHOLDERS = {
   text: 'Hello',
   hex: '48 65 6C 6C 6F',
   number: '310939249775',
+  file: '',
   decode: '91JP-RV3F',
 };
 const LABELS = {
   text: 'Text to encode',
   hex: 'Hex bytes to encode',
   number: 'Integer to encode',
+  file: 'File to encode',
   decode: 'Base32 string to decode',
 };
 
@@ -514,7 +520,11 @@ function renderSnippet(state: PlaygroundState): void {
   codeEl.hidden = code === null;
   if (code === null) return;
 
-  const text = `${IMPORT_LINE}\n\n${code};`;
+  const imports =
+    state.mode === 'encode' && state.format === 'file'
+      ? `${IMPORT_LINE}\nimport fs from 'fs';`
+      : IMPORT_LINE;
+  const text = `${imports}\n\n${code};`;
   snippetEl.textContent = text;
   snippetCopy.replaceChildren(copyButton(text));
   // A long snippet scrolls inside its box, which then has to take focus for
@@ -528,6 +538,32 @@ function renderSnippet(state: PlaygroundState): void {
 
 // ---- State <-> form ---------------------------------------------------
 
+// The chosen file lives outside the form: its bytes can't go in the URL.
+let currentFile: PlaygroundState['file'] = null;
+// Bumped on every change of file, so a slow read can't land after a newer one.
+let fileToken = 0;
+// Read one byte past the limit, so a huge file is refused without loading it.
+const FILE_READ_LIMIT = 10 * 1024 * 1024 + 1;
+
+function setFile(file: File | null): void {
+  const token = ++fileToken;
+  if (file === null) {
+    currentFile = null;
+    current = readForm();
+    update();
+    return;
+  }
+  void file
+    .slice(0, FILE_READ_LIMIT)
+    .arrayBuffer()
+    .then(buffer => {
+      if (token !== fileToken) return;
+      currentFile = { name: file.name, bytes: new Uint8Array(buffer) };
+      current = readForm();
+      update();
+    });
+}
+
 function readForm(): PlaygroundState {
   const pick = <T extends string>(name: string) =>
     radios(name).find(r => r.checked)?.value as T;
@@ -536,6 +572,7 @@ function readForm(): PlaygroundState {
     variant: pick('variant'),
     format: pick('format'),
     input: inputEl.value,
+    file: currentFile,
     checksum: checkbox('checksum').checked,
     strict: checkbox('strict').checked,
   };
@@ -548,6 +585,9 @@ function writeForm(state: PlaygroundState): void {
   checkbox('checksum').checked = state.checksum;
   checkbox('strict').checked = state.strict;
   inputEl.value = state.input;
+  fileToken++;
+  currentFile = state.file;
+  fileEl.value = '';
 }
 
 // ---- Rendering --------------------------------------------------------
@@ -590,14 +630,81 @@ function copyButton(text: string): HTMLButtonElement {
   return button;
 }
 
-function fact(term: string, value: string | null, absent = ''): Node[] {
+function downloadButton(
+  label: string,
+  name: string,
+  contents: () => BlobPart,
+  type: string,
+): HTMLButtonElement {
+  const button = el('button', { type: 'button', textContent: label });
+  button.addEventListener('click', () => {
+    const url = URL.createObjectURL(new Blob([contents()], { type }));
+    const link = el('a', { href: url, download: name });
+    link.click();
+    // Give the browser a moment to start the download before letting go.
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  return button;
+}
+
+function hexBytes(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(2 * i, 2 * i + 2), 16);
+  }
+  return bytes;
+}
+
+// Long results show only their start: millions of characters on the page
+// would freeze it. Copy and Download still get everything.
+const SHOW_CHARS = 2000;
+
+function more(count: number, unit: string): HTMLElement {
+  return el(
+    'span',
+    { className: 'more' },
+    ` …and ${count.toLocaleString()} more ${unit}`,
+  );
+}
+
+function clip(text: string): Node[] {
+  if (text.length <= SHOW_CHARS) return [document.createTextNode(text)];
+  let end = SHOW_CHARS;
+  // Don't split a character made of two UTF-16 code units.
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end--;
+  return [
+    document.createTextNode(text.slice(0, end)),
+    more(text.length - end, 'characters'),
+  ];
+}
+
+/** Hex as spaced byte pairs, clipped to the first SHOW_CHARS / 2 bytes. */
+function clipHex(hex: string): Node[] {
+  const shown = Math.min(hex.length, SHOW_CHARS);
+  const spaced = hex.slice(0, shown).replace(/(..)(?!$)/g, '$1 ');
+  const rest = (hex.length - shown) / 2;
+  return rest === 0
+    ? [document.createTextNode(spaced)]
+    : [document.createTextNode(spaced), more(rest, 'bytes')];
+}
+
+function fact(
+  term: string,
+  value: string | Node[] | null,
+  absent = '',
+): Node[] {
   const dd =
     value === null
       ? el('dd', { className: 'absent' }, absent)
       : el(
           'dd',
           {},
-          value === '' ? el('span', { className: 'absent' }, '(empty)') : value,
+          ...(value === ''
+            ? [el('span', { className: 'absent' }, '(empty)')]
+            : typeof value === 'string'
+            ? [value]
+            : value),
         );
   return [el('dt', {}, term), dd];
 }
@@ -607,7 +714,13 @@ let renderedKey = '';
 function renderResult(state: PlaygroundState, result: RunResult | null): void {
   // Leave the DOM alone when nothing visible changed, so a re-run can't swap
   // out the Copy button mid-click.
-  const key = JSON.stringify([state.mode, state.input, result]);
+  const key = JSON.stringify([
+    state.mode,
+    state.format,
+    state.input,
+    downloadName(state),
+    result,
+  ]);
   if (key === renderedKey) return;
   renderedKey = key;
   resultEl.replaceChildren();
@@ -618,7 +731,9 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
         'p',
         { className: 'empty' },
         state.mode === 'encode'
-          ? 'Type something above to see it encoded.'
+          ? state.format === 'file'
+            ? 'Choose a file above to see it encoded.'
+            : 'Type something above to see it encoded.'
           : 'Type or paste a Base32 string above to decode it.',
       ),
     );
@@ -653,8 +768,18 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
       el(
         'div',
         { className: 'encoded' },
-        el('output', {}, result.output),
-        copyButton(result.output),
+        el('output', {}, ...clip(result.output)),
+        el(
+          'div',
+          { className: 'actions' },
+          copyButton(result.output),
+          downloadButton(
+            'Download',
+            downloadName(state),
+            () => result.output,
+            'text/plain',
+          ),
+        ),
       ),
     );
     return;
@@ -667,13 +792,27 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
     el(
       'dl',
       { className: 'facts' },
-      ...fact('Hex', result.hex.replace(/(..)(?!$)/g, '$1 ')),
-      ...fact('Text', result.text, 'Not printable UTF-8'),
-      ...fact('Integer', result.number),
+      ...fact('Hex', clipHex(result.hex)),
+      ...fact(
+        'Text',
+        result.text === null ? null : clip(result.text),
+        'Not printable UTF-8',
+      ),
+      ...fact('Integer', result.number, 'Too large to show'),
       ...fact('Length', bytes),
       ...(result.canonical === null
         ? []
-        : fact('Canonical form', result.canonical)),
+        : fact('Canonical form', clip(result.canonical))),
+    ),
+    el(
+      'div',
+      { className: 'actions' },
+      downloadButton(
+        'Download bytes',
+        downloadName(state),
+        () => hexBytes(result.hex),
+        'application/octet-stream',
+      ),
     ),
   );
 }
@@ -685,6 +824,11 @@ function renderControls(state: PlaygroundState): void {
   strictSwitch.hidden = encode;
   checkbox('checksum').disabled = ulid;
   checkbox('strict').disabled = ulid;
+
+  const file = encode && state.format === 'file';
+  fileArea.hidden = !file;
+  inputLabel.hidden = file;
+  inputEl.hidden = file;
 
   const key = encode ? state.format : 'decode';
   inputLabel.textContent = LABELS[key];
@@ -714,7 +858,9 @@ function update(): void {
   renderResult(state, result);
   renderExplorer(state, result);
   renderSnippet(state);
-  clearEl.hidden = state.input === '';
+  const fileMode = state.mode === 'encode' && state.format === 'file';
+  clearEl.hidden = fileMode ? state.file === null : state.input === '';
+  clearEl.textContent = fileMode ? 'Clear file' : 'Clear input';
 
   const hash = toHash(state).replace(/^#/, '');
   const url =
@@ -771,9 +917,32 @@ form.addEventListener('input', event => {
   current = readForm();
   update();
 });
+// The file input reports its own changes; the form's input handler above
+// sees them too, but only re-renders what hasn't changed yet.
+fileEl.addEventListener('change', () => setFile(fileEl.files?.[0] ?? null));
+dropEl.addEventListener('dragover', event => {
+  event.preventDefault();
+  dropEl.classList.add('dragging');
+});
+dropEl.addEventListener('dragleave', () => dropEl.classList.remove('dragging'));
+dropEl.addEventListener('drop', event => {
+  event.preventDefault();
+  dropEl.classList.remove('dragging');
+  const files = event.dataTransfer?.files;
+  if (!files || files.length === 0) return;
+  // Show the dropped file's name in the native control too.
+  fileEl.files = files;
+  setFile(files[0]);
+});
 // Deleting through the editing commands keeps the cleared text on the undo
 // stack, so Command-Z brings it back. The input event it fires runs update().
 clearEl.addEventListener('click', () => {
+  if (readForm().mode === 'encode' && readForm().format === 'file') {
+    fileEl.value = '';
+    fileEl.focus();
+    setFile(null);
+    return;
+  }
   inputEl.focus();
   inputEl.select();
   if (!document.execCommand('delete')) {

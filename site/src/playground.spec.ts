@@ -2,6 +2,7 @@ import { CrockfordBase32, CrockfordBase32Error } from '../../src/index';
 import {
   convertInput,
   defaultState,
+  downloadName,
   fromHash,
   PlaygroundState,
   run,
@@ -20,6 +21,7 @@ describe('defaultState', () => {
       variant: 'crockford',
       format: 'text',
       input: '',
+      file: null,
       checksum: false,
       strict: false,
     });
@@ -285,6 +287,135 @@ describe('run', () => {
   });
 });
 
+describe('file input', () => {
+  const MB = 1024 * 1024;
+  const file = (bytes: number[] | Uint8Array, name = 'photo.jpg') => ({
+    name,
+    bytes: bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes),
+  });
+
+  it('encodes the file bytes exactly as hex input would', () => {
+    for (const options of [
+      {},
+      { checksum: true },
+      { variant: 'ulid' as const },
+    ]) {
+      expect(
+        run(
+          state({ format: 'file', file: file([0, 0, 0xa9, 0xff]), ...options }),
+        ),
+      ).toEqual(run(state({ format: 'hex', input: '0000A9FF', ...options })));
+    }
+  });
+
+  it('encodes a file holding text to the same output as the text', () => {
+    expect(
+      run(state({ format: 'file', file: file(Buffer.from('Hello')) })),
+    ).toEqual({ ok: true, mode: 'encode', output: '91JPRV3F' });
+  });
+
+  it('ignores the text input while the file format is chosen', () => {
+    expect(
+      run(state({ format: 'file', input: 'zz', file: file([0x48]) })),
+    ).toEqual(run(state({ format: 'hex', input: '48' })));
+  });
+
+  it('returns null until a file is chosen, or for an empty file', () => {
+    expect(run(state({ format: 'file', file: null }))).toBeNull();
+    expect(run(state({ format: 'file', file: file([]) }))).toBeNull();
+  });
+
+  it('ignores a file while another format is chosen', () => {
+    expect(
+      run(state({ format: 'text', input: 'Hello', file: file([0xff]) })),
+    ).toEqual(run(state({ format: 'text', input: 'Hello' })));
+  });
+
+  it('accepts a file of exactly 10 MB', () => {
+    const result = run(
+      state({ format: 'file', file: file(new Uint8Array(10 * MB)) }),
+    );
+    expect(result).toMatchObject({ ok: true, mode: 'encode' });
+  });
+
+  it('refuses a file over 10 MB without encoding it', () => {
+    expect(
+      run(state({ format: 'file', file: file(new Uint8Array(10 * MB + 1)) })),
+    ).toEqual({
+      ok: false,
+      name: null,
+      message: expect.stringMatching(/10 MB/) as string,
+    });
+  });
+
+  it('never mutates the file bytes', () => {
+    const bytes = Uint8Array.from([1, 2, 3]);
+    run(state({ format: 'file', file: file(bytes), checksum: true }));
+    expect(Array.from(bytes)).toEqual([1, 2, 3]);
+  });
+});
+
+describe('decoding large input', () => {
+  // A decimal integer for kilobytes of data is unreadable, and converting it
+  // takes time that grows faster than the input.
+  it('gives the integer for up to 1024 bytes', () => {
+    const encoded = CrockfordBase32.encode(Buffer.alloc(1024, 0xab));
+    const result = run(state({ mode: 'decode', input: encoded }));
+    expect(result).toMatchObject({ ok: true, byteLength: 1024 });
+    expect(result?.ok && result.mode === 'decode' && result.number).toBe(
+      BigInt(`0x${'ab'.repeat(1024)}`).toString(),
+    );
+  });
+
+  it('leaves the integer out above 1024 bytes', () => {
+    const encoded = CrockfordBase32.encode(Buffer.alloc(1025, 0xab));
+    expect(run(state({ mode: 'decode', input: encoded }))).toMatchObject({
+      ok: true,
+      byteLength: 1025,
+      hex: 'AB'.repeat(1025),
+      number: null,
+    });
+  });
+});
+
+describe('downloadName', () => {
+  it('names encoded output after the file it came from', () => {
+    expect(
+      downloadName(
+        state({
+          format: 'file',
+          file: { name: 'photo.jpg', bytes: Uint8Array.from([1]) },
+        }),
+      ),
+    ).toBe('photo.jpg.b32.txt');
+  });
+
+  it('names other encoded output generically', () => {
+    expect(downloadName(state({ input: 'Hello' }))).toBe('encoded.txt');
+    expect(downloadName(state({ format: 'hex', input: '48' }))).toBe(
+      'encoded.txt',
+    );
+  });
+
+  it('ignores a file kept while another format is chosen', () => {
+    expect(
+      downloadName(
+        state({
+          format: 'text',
+          input: 'Hi',
+          file: { name: 'photo.jpg', bytes: Uint8Array.from([1]) },
+        }),
+      ),
+    ).toBe('encoded.txt');
+  });
+
+  it('names decoded bytes as binary', () => {
+    expect(downloadName(state({ mode: 'decode', input: '91JPRV3F' }))).toBe(
+      'decoded.bin',
+    );
+  });
+});
+
 describe('convertInput', () => {
   type Format = PlaygroundState['format'];
 
@@ -379,6 +510,7 @@ describe('URL hash state', () => {
         variant: 'ulid',
         format: 'hex',
         input: 'a&b=c #d%e😀',
+        file: null,
         checksum: true,
         strict: true,
       },
@@ -409,11 +541,32 @@ describe('URL hash state', () => {
       variant: 'ulid',
       format: 'hex',
       input: '91+J',
+      file: null,
       checksum: true,
       strict: false,
     });
     expect(fromHash('#strict=1')).toEqual(state({ strict: true }));
     expect(fromHash('#strict=yes&checksum=0')).toEqual(defaultState);
+  });
+
+  it('records the file format but never the file', () => {
+    const s = state({
+      format: 'file',
+      input: 'typed earlier',
+      file: { name: 'photo.jpg', bytes: Uint8Array.from([1, 2, 3]) },
+      checksum: true,
+    });
+    const hash = toHash(s);
+    expect(hash).not.toMatch(/photo|typed/);
+    expect(fromHash(hash)).toEqual(
+      state({ format: 'file', input: '', file: null, checksum: true }),
+    );
+  });
+
+  it('never restores a file from the hash', () => {
+    expect(fromHash('#format=file&file=photo.jpg&input=abc')).toEqual(
+      state({ format: 'file', input: '', file: null }),
+    );
   });
 
   it('falls back to defaults for unknown or malformed values', () => {
@@ -535,6 +688,48 @@ describe('snippet', () => {
     expect(snippet(state(overrides))).toBeNull();
   });
 
+  describe('for a file', () => {
+    const photo = { name: 'photo.jpg', bytes: Uint8Array.from([0x48]) };
+
+    it.each<[string, Partial<PlaygroundState>, string]>([
+      ['plainly', {}, "CrockfordBase32.encode(fs.readFileSync('photo.jpg'))"],
+      [
+        'with the checksum option',
+        { checksum: true },
+        "CrockfordBase32.encode(fs.readFileSync('photo.jpg'), { checksum: true })",
+      ],
+      [
+        'with the ULID variant',
+        { variant: 'ulid' },
+        "CrockfordBase32.encode(fs.readFileSync('photo.jpg'), { variant: 'ulid' })",
+      ],
+      [
+        'quoting an awkward name',
+        { file: { name: "it's\\here.bin", bytes: Uint8Array.from([1]) } },
+        "CrockfordBase32.encode(fs.readFileSync('it\\'s\\\\here.bin'))",
+      ],
+    ])('reads it from disk %s', (_, overrides, expected) => {
+      expect(
+        snippet(state({ format: 'file', file: photo, ...overrides })),
+      ).toBe(expected);
+    });
+
+    it('is null until a file is chosen, or when it is too large', () => {
+      expect(snippet(state({ format: 'file', file: null }))).toBeNull();
+      expect(
+        snippet(
+          state({
+            format: 'file',
+            file: {
+              name: 'big.bin',
+              bytes: new Uint8Array(10 * 1024 * 1024 + 1),
+            },
+          }),
+        ),
+      ).toBeNull();
+    });
+  });
+
   // The snippet is only worth copying if running it gives what the page shows.
   describe('when run', () => {
     const evaluate = (code: string): unknown =>
@@ -585,6 +780,33 @@ describe('snippet', () => {
       expect(run(s)).toMatchObject({
         output: evaluate(snippet(s) as string),
       });
+    });
+
+    it.each<Partial<PlaygroundState>>([
+      {},
+      { checksum: true },
+      { variant: 'ulid' },
+    ])('encodes a file with %j to what the playground shows', options => {
+      const bytes = Uint8Array.from([0, 0xa9, 0xff]);
+      const s = state({
+        format: 'file',
+        file: { name: 'photo.jpg', bytes },
+        ...options,
+      });
+      const fs = {
+        readFileSync: (name: string) => {
+          expect(name).toBe('photo.jpg');
+          return Buffer.from(bytes);
+        },
+      };
+      const code = snippet(s) as string;
+      // eslint-disable-next-line @typescript-eslint/no-implied-eval, @typescript-eslint/no-unsafe-call
+      const output: unknown = new Function(
+        'CrockfordBase32',
+        'fs',
+        `return ${code};`,
+      )(CrockfordBase32, fs);
+      expect(run(s)).toMatchObject({ output });
     });
 
     it.each<Partial<PlaygroundState>>([

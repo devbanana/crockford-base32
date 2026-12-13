@@ -8,8 +8,9 @@ import {
 export type PlaygroundState = {
   mode: 'encode' | 'decode';
   variant: 'crockford' | 'ulid';
-  format: 'text' | 'hex' | 'number';
+  format: 'text' | 'hex' | 'number' | 'file';
   input: string;
+  file: { name: string; bytes: Uint8Array } | null;
   checksum: boolean;
   strict: boolean;
 };
@@ -21,7 +22,7 @@ export type RunResult =
       mode: 'decode';
       hex: string;
       text: string | null;
-      number: string;
+      number: string | null;
       byteLength: number;
       canonical: string | null;
     }
@@ -37,6 +38,7 @@ export const defaultState: PlaygroundState = {
   variant: 'crockford',
   format: 'text',
   input: '',
+  file: null,
   checksum: false,
   strict: false,
 };
@@ -55,6 +57,17 @@ declare class URLSearchParams {
 
 type InputError = { error: string };
 
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+// A decimal integer for more bytes than this is unreadable and slow to compute.
+const MAX_NUMBER_BYTES = 1024;
+
+const fileTooLarge = 'Files over 10 MB are not supported';
+
+/** The chosen file, but only while the file format is selected. */
+function selectedFile(state: PlaygroundState): PlaygroundState['file'] {
+  return state.format === 'file' ? state.file : null;
+}
+
 // Tab, newline, and carriage return are the only control characters text may hold.
 // eslint-disable-next-line no-control-regex
 const controlCharacters = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
@@ -63,6 +76,16 @@ function parseInput(
   state: PlaygroundState,
 ): Buffer | bigint | InputError | null {
   const { format, input } = state;
+
+  if (format === 'file') {
+    const { file } = state;
+    if (file === null || file.bytes.length === 0) {
+      return null;
+    }
+    return file.bytes.length > MAX_FILE_BYTES
+      ? { error: fileTooLarge }
+      : Buffer.from(file.bytes);
+  }
 
   if (format === 'text') {
     return input === '' ? null : Buffer.from(input, 'utf8');
@@ -126,6 +149,9 @@ export function convertInput(
       ? ''
       : BigInt(`0x${bytes.toString('hex')}`).toString();
   }
+  if (to === 'file') {
+    return '';
+  }
   const text = decodeText(bytes);
   return text === null || text.includes('\r') ? '' : text;
 }
@@ -183,7 +209,10 @@ function decode(state: PlaygroundState): RunResult | null {
       mode: 'decode',
       hex,
       text: decodeText(bytes),
-      number: BigInt(`0x0${hex}`).toString(),
+      number:
+        bytes.length <= MAX_NUMBER_BYTES
+          ? BigInt(`0x0${hex}`).toString()
+          : null,
       byteLength: bytes.length,
       canonical: canonical === input ? null : canonical,
     };
@@ -203,6 +232,15 @@ function decode(state: PlaygroundState): RunResult | null {
         }
       : { ok: false, name: error.name, message: error.message };
   }
+}
+
+/** The file name offered when saving the output. */
+export function downloadName(state: PlaygroundState): string {
+  if (state.mode === 'decode') {
+    return 'decoded.bin';
+  }
+  const file = selectedFile(state);
+  return file === null ? 'encoded.txt' : `${file.name}.b32.txt`;
 }
 
 /** Runs the playground, or returns null while there is nothing to process. */
@@ -260,7 +298,11 @@ export function snippet(state: PlaygroundState): string | null {
     return null;
   }
   let argument: string;
-  if (typeof parsed === 'bigint') {
+  if (state.format === 'file') {
+    argument = `fs.readFileSync(${quote(
+      (state.file as { name: string }).name,
+    )})`;
+  } else if (typeof parsed === 'bigint') {
     argument =
       parsed <= BigInt(Number.MAX_SAFE_INTEGER)
         ? parsed.toString()
@@ -280,7 +322,7 @@ export function toHash(state: PlaygroundState): string {
     mode: state.mode,
     variant: state.variant,
     format: state.format,
-    input: state.input,
+    input: state.format === 'file' ? '' : state.input,
   });
   if (state.checksum) {
     params.set('checksum', '1');
@@ -301,6 +343,11 @@ function choice<T extends string>(
 
 export function fromHash(hash: string): PlaygroundState {
   const params = new URLSearchParams(hash.replace(/^#/, ''));
+  const format = choice(
+    params.get('format'),
+    ['text', 'hex', 'number', 'file'],
+    defaultState.format,
+  );
   return {
     mode: choice(params.get('mode'), ['encode', 'decode'], defaultState.mode),
     variant: choice(
@@ -308,12 +355,9 @@ export function fromHash(hash: string): PlaygroundState {
       ['crockford', 'ulid'],
       defaultState.variant,
     ),
-    format: choice(
-      params.get('format'),
-      ['text', 'hex', 'number'],
-      defaultState.format,
-    ),
-    input: params.get('input') ?? defaultState.input,
+    format,
+    input: format === 'file' ? '' : params.get('input') ?? defaultState.input,
+    file: null,
     checksum: params.get('checksum') === '1',
     strict: params.get('strict') === '1',
   };
