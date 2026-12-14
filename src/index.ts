@@ -135,7 +135,11 @@ export class CrockfordBase32 {
       output[position] = checkAlphabet[this.checksumValue(bytes, length)];
     }
 
-    return output.toString('latin1');
+    // Every byte is an ASCII character code, so any ASCII-compatible encoding
+    // gives the same string. utf8 is as fast as latin1 in Node, and about four
+    // times faster in the buffer polyfill the playground bundles, which
+    // builds latin1 strings one character at a time.
+    return output.toString('utf8');
   }
 
   /**
@@ -369,7 +373,8 @@ export class CrockfordBase32 {
     const bits = input.length * 8;
     const output = Buffer.allocUnsafe(Math.ceil(bits / 5));
     this.writeSymbols(input, (5 - (bits % 5)) % 5, output);
-    return output.toString('latin1');
+    // ASCII only; see encode() for why utf8.
+    return output.toString('utf8');
   }
 
   private static decodeUlid(
