@@ -4,6 +4,10 @@ const characters = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 // Matches any character outside ASCII; see the normalization in decode().
 const nonAscii = /[^\x00-\x7f]/;
 const extraCheckSymbols = '*~$=U';
+const checkSymbols = characters + extraCheckSymbols;
+// Character codes, so encode() can write output bytes without string work.
+const alphabet = Buffer.from(characters, 'latin1');
+const checkAlphabet = Buffer.from(checkSymbols, 'latin1');
 
 type VariantWithChecksum =
   | { variant?: 'crockford'; checksum?: boolean }
@@ -119,45 +123,52 @@ export class CrockfordBase32 {
       return this.encodeUlid(bytes);
     }
 
-    const output: number[] = [];
+    // The output length is known up front, so write character codes straight
+    // into a preallocated buffer. Growing an array with push() fails past
+    // ~112M entries in V8 (about 67 MiB of input).
+    const length = bytes.length;
+    const symbols = Math.ceil((length * 8) / 5);
+    const output = Buffer.allocUnsafe(symbols + (checksum ? 1 : 0));
+    let position = 0;
     let bitsRead = 0;
     let buffer = 0;
 
-    for (const byte of bytes) {
+    for (let index = 0; index < length; index++) {
       // Add current byte to start of buffer
-      buffer = (buffer << 8) | byte;
+      buffer = (buffer << 8) | bytes[index];
       bitsRead += 8;
 
       while (bitsRead >= 5) {
-        output.push((buffer >>> (bitsRead - 5)) & 0x1f);
+        output[position++] = alphabet[(buffer >>> (bitsRead - 5)) & 0x1f];
         bitsRead -= 5;
       }
     }
 
     if (bitsRead > 0) {
-      output.push((buffer << (5 - bitsRead)) & 0x1f);
+      output[position++] = alphabet[(buffer << (5 - bitsRead)) & 0x1f];
     }
-
-    let result = output.map(byte => characters.charAt(byte)).join('');
 
     if (checksum) {
-      result += this.computeChecksum(bytes);
+      output[position] = checkAlphabet[this.checksumValue(bytes, length)];
     }
 
-    return result;
+    return output.toString('latin1');
   }
 
-  private static computeChecksum(bytes: Iterable<number>): string {
-    // Compute the check symbol from the original bytes as a big-endian integer,
-    // excluding encoding padding bits.
+  /**
+   * Returns the check value of the first `length` bytes read as a big-endian
+   * integer (excluding encoding padding bits), as an index into the check
+   * symbol alphabet.
+   */
+  private static checksumValue(bytes: Uint8Array, length: number): number {
     // Fold byte-by-byte to avoid materializing a bigint; acc stays < 37 so
     // (acc * 256 + byte) fits comfortably in a JS number.
     let acc = 0;
-    for (const byte of bytes) {
-      acc = (acc * 256 + byte) % 37;
+    for (let index = 0; index < length; index++) {
+      acc = (acc * 256 + bytes[index]) % 37;
     }
 
-    return (characters + extraCheckSymbols).charAt(acc);
+    return acc;
   }
 
   static decode(input: string, options: DecodeAsNumberOptions): bigint;
@@ -211,7 +222,7 @@ export class CrockfordBase32 {
       }
 
       const last = normalized.charAt(dataLength - 1);
-      if ((characters + extraCheckSymbols).indexOf(last) === -1) {
+      if (checkSymbols.indexOf(last) === -1) {
         // Report the whole character as typed: an astral character whose
         // halves are adjacent in the original input, never two halves that
         // only met when a hyphen was removed.
@@ -232,7 +243,11 @@ export class CrockfordBase32 {
       dataLength--;
     }
 
-    const output: number[] = [];
+    // Every 8 bits of input make a byte; a trailing partial byte gets a slot
+    // too, though it is only kept if it carries data (see below). Writing into
+    // a preallocated buffer avoids the array growth limit that push() hits.
+    const output = Buffer.allocUnsafe(Math.ceil((dataLength * 5) / 8));
+    let written = 0;
     let bitsRead = 0;
     let buffer = 0;
 
@@ -246,7 +261,7 @@ export class CrockfordBase32 {
 
       if (bitsRead >= 8) {
         bitsRead -= 8;
-        output.push(buffer | (byte >> bitsRead));
+        output[written++] = buffer | (byte >> bitsRead);
         buffer = (byte << (8 - bitsRead)) & 0xff;
       } else {
         buffer |= byte << (8 - bitsRead);
@@ -263,15 +278,22 @@ export class CrockfordBase32 {
       );
     }
 
-    // Flush a trailing partial byte when it carries data: either bits are
-    // non-zero, or a whole character (>= 5 bits) went unpaired and so cannot
-    // be canonical zero padding.
-    if (buffer > 0 || bitsRead >= 5) {
-      output.push(buffer);
+    if (bitsRead > 0) {
+      // Fill the trailing slot either way, so no uninitialized memory is left
+      // in the allocation. When it is dropped below, buffer is zero.
+      output[written] = buffer;
+      // Keep a trailing partial byte when it carries data: either bits are
+      // non-zero, or a whole character (>= 5 bits) went unpaired and so
+      // cannot be canonical zero padding.
+      if (buffer > 0 || bitsRead >= 5) {
+        written++;
+      }
     }
 
     if (providedCheck !== null) {
-      const computedCheck = this.computeChecksum(output);
+      const computedCheck = checkSymbols.charAt(
+        this.checksumValue(output, written),
+      );
       if (providedCheck !== computedCheck) {
         throw new InvalidChecksumError(
           `Checksum mismatch: expected '${computedCheck}' but found '${providedCheck}'`,
@@ -279,11 +301,14 @@ export class CrockfordBase32 {
       }
     }
 
+    const bytes =
+      written === output.length ? output : output.subarray(0, written);
+
     if (options?.asNumber === true) {
-      return this.asNumber(output);
+      return this.asNumber(bytes);
     }
 
-    return this.asBuffer(output);
+    return bytes;
   }
 
   /**
@@ -410,11 +435,13 @@ export class CrockfordBase32 {
       output.unshift(0);
     }
 
+    const bytes = Buffer.from(output);
+
     if (options?.asNumber === true) {
-      return this.asNumber(output);
+      return this.asNumber(bytes);
     }
 
-    return this.asBuffer(output);
+    return bytes;
   }
 
   /**
@@ -473,21 +500,8 @@ export class CrockfordBase32 {
     return Buffer.from(bytes.length === 0 ? [0] : bytes);
   }
 
-  private static asNumber(output: number[]): bigint {
-    let outputNumber = 0n;
-
-    output.forEach(byte => {
-      outputNumber <<= 8n;
-      outputNumber |= BigInt(byte);
-    });
-
-    return outputNumber;
-  }
-
-  private static asBuffer(output: number[]): Buffer {
-    return Buffer.from(
-      output.map(byte => byte.toString(16).padStart(2, '0')).join(''),
-      'hex',
-    );
+  private static asNumber(bytes: Buffer): bigint {
+    // BigInt parses hex in linear time; shifting byte by byte is quadratic.
+    return bytes.length === 0 ? 0n : BigInt(`0x${bytes.toString('hex')}`);
   }
 }
