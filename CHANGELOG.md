@@ -22,8 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   larger than about 67 MiB ([#17](https://github.com/devbanana/crockford-base32/issues/17)).
   It now writes into a preallocated buffer instead of growing an array, so
   the only limit is V8's maximum string length (about 320 MiB of input).
-  `decode()` gets the same treatment, and decoding with `asNumber` is now
-  linear rather than quadratic in the input length.
+  `decode()` gets the same treatment, and decoding with `asNumber` no
+  longer builds its result one byte at a time.
+- `encode()` and `decode()` with `{ variant: 'ulid' }` took quadratic time,
+  so a 128 KiB input took about 45 seconds to encode and a few MiB
+  effectively hung. Both now stream bits in a single pass, like the
+  Crockford variant, and handle 1 MiB in about 100 ms. Output is unchanged
+  ([#18](https://github.com/devbanana/crockford-base32/issues/18)).
+- `encode()` took quadratic time to turn a large bigint into bytes, so a
+  64 KiB bigint took over half a second and 1 MiB took minutes. It now
+  converts the bigint in one pass, in both variants.
+- Decoding with `asNumber: true` took quadratic time on Node 14 and 16,
+  whose `BigInt()` parses long hex strings in quadratic time: a 1 MiB
+  value took about 43 seconds on Node 14. It now parses in pieces and
+  takes O(n log n) time on every supported version.
 
 ## [2.2.0] - 2026-12-01
 

@@ -7,7 +7,9 @@ import {
   NonCanonicalInputError,
 } from './index';
 import { Buffer } from 'buffer';
+import { performance } from 'perf_hooks';
 import * as vm from 'vm';
+import { repeatBlock } from './test-helpers';
 
 describe('Base32Encoder', () => {
   describe('when encoding', () => {
@@ -124,6 +126,53 @@ describe('Base32Encoder', () => {
       expect(
         CrockfordBase32.isValid(encoded, { checksum: true, strict: true }),
       ).toBe(true);
+    });
+  });
+
+  describe('when encoding a bigint', () => {
+    it.each`
+      value                   | hex
+      ${1n}                   | ${'01'}
+      ${0xfn}                 | ${'0f'}
+      ${0x10n}                | ${'10'}
+      ${0xfffn}               | ${'0fff'}
+      ${0x1000n}              | ${'1000'}
+      ${0x1_0000_0000_0000n}  | ${'01000000000000'}
+      ${0xff_ffff_ffff_ffffn} | ${'ffffffffffffff'}
+    `(
+      'encodes $value as the bytes 0x$hex',
+      ({ value, hex }: { value: bigint; hex: string }) => {
+        const bytes = Buffer.from(hex, 'hex');
+        expect(CrockfordBase32.encode(value)).toBe(
+          CrockfordBase32.encode(bytes),
+        );
+        expect(CrockfordBase32.encode(value, { variant: 'ulid' })).toBe(
+          CrockfordBase32.encode(bytes, { variant: 'ulid' }),
+        );
+      },
+    );
+
+    it('encodes a 1 MiB bigint in linear time', () => {
+      // Taking the bigint apart a byte at a time is quadratic: minutes at
+      // this size. Converting it in one pass takes well under a second, and
+      // the limit leaves room for slow machines and coverage instrumentation.
+      const limitMs = 5000;
+      // 1 KiB doubled 10 times. A non-zero first byte keeps the bigint at the
+      // full length, so it encodes the same as the bytes.
+      const block = Buffer.alloc(1024);
+      for (let index = 0; index < block.length; index++) {
+        block[index] = (index * 131 + 17) % 256 || 1;
+      }
+      const { bytes, value } = repeatBlock(block, 10);
+
+      const start = performance.now();
+      const crockford = CrockfordBase32.encode(value);
+      const ulid = CrockfordBase32.encode(value, { variant: 'ulid' });
+      const elapsed = performance.now() - start;
+
+      expect(elapsed).toBeLessThan(limitMs);
+      expect(crockford).toBe(CrockfordBase32.encode(bytes));
+      expect(ulid).toBe(CrockfordBase32.encode(bytes, { variant: 'ulid' }));
     });
   });
 
@@ -676,6 +725,31 @@ describe('Base32Encoder', () => {
     it('can return a number', () => {
       expect(CrockfordBase32.decode('81X0', { asNumber: true })).toBe(16_506n);
     });
+
+    it.each([1, 511, 512, 513, 1000, 2049, 4096])(
+      'returns the number for %i bytes in both variants',
+      (length: number) => {
+        // Long values are parsed in pieces; these lengths fall on both sides
+        // of the piece size and need several levels of joining.
+        const bytes = Buffer.alloc(length);
+        for (let index = 0; index < length; index++) {
+          bytes[index] = (index * 197 + (index >> 3)) % 256;
+        }
+        const expected = BigInt(`0x${bytes.toString('hex')}`);
+
+        expect(
+          CrockfordBase32.decode(CrockfordBase32.encode(bytes), {
+            asNumber: true,
+          }),
+        ).toBe(expected);
+        expect(
+          CrockfordBase32.decode(
+            CrockfordBase32.encode(bytes, { variant: 'ulid' }),
+            { variant: 'ulid', asNumber: true },
+          ),
+        ).toBe(expected);
+      },
+    );
 
     it('rejects any invalid base 32 character', () => {
       expect(() => CrockfordBase32.decode('T&ZQ')).toThrowError(

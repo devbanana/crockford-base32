@@ -8,6 +8,8 @@ const checkSymbols = characters + extraCheckSymbols;
 // Character codes, so encode() can write output bytes without string work.
 const alphabet = Buffer.from(characters, 'latin1');
 const checkAlphabet = Buffer.from(checkSymbols, 'latin1');
+// The longest hex string parseHex() passes to BigInt() in one piece.
+const hexChunkLength = 1024;
 
 type VariantWithChecksum =
   | { variant?: 'crockford'; checksum?: boolean }
@@ -123,17 +125,38 @@ export class CrockfordBase32 {
       return this.encodeUlid(bytes);
     }
 
-    // The output length is known up front, so write character codes straight
-    // into a preallocated buffer. Growing an array with push() fails past
-    // ~112M entries in V8 (about 67 MiB of input).
     const length = bytes.length;
-    const symbols = Math.ceil((length * 8) / 5);
-    const output = Buffer.allocUnsafe(symbols + (checksum ? 1 : 0));
+    const output = Buffer.allocUnsafe(
+      Math.ceil((length * 8) / 5) + (checksum ? 1 : 0),
+    );
+    const position = this.writeSymbols(bytes, 0, output);
+
+    if (checksum) {
+      output[position] = checkAlphabet[this.checksumValue(bytes, length)];
+    }
+
+    return output.toString('latin1');
+  }
+
+  /**
+   * Writes the character codes for `bytes` into `output`, reading them as a
+   * stream of bits, 5 at a time, most significant first. `leadingBits` zero
+   * bits are read before the first byte, and the stream is padded with zero
+   * bits at the end to a whole symbol. Returns the number of symbols written.
+   */
+  private static writeSymbols(
+    bytes: Buffer,
+    leadingBits: number,
+    output: Buffer,
+  ): number {
+    // The output length is known up front, so callers preallocate it. Growing
+    // an array with push() fails past ~112M entries in V8 (about 67 MiB of
+    // input).
     let position = 0;
-    let bitsRead = 0;
+    let bitsRead = leadingBits;
     let buffer = 0;
 
-    for (let index = 0; index < length; index++) {
+    for (let index = 0; index < bytes.length; index++) {
       // Add current byte to start of buffer
       buffer = (buffer << 8) | bytes[index];
       bitsRead += 8;
@@ -148,11 +171,7 @@ export class CrockfordBase32 {
       output[position++] = alphabet[(buffer << (5 - bitsRead)) & 0x1f];
     }
 
-    if (checksum) {
-      output[position] = checkAlphabet[this.checksumValue(bytes, length)];
-    }
-
-    return output.toString('latin1');
+    return position;
   }
 
   /**
@@ -244,29 +263,11 @@ export class CrockfordBase32 {
     }
 
     // Every 8 bits of input make a byte; a trailing partial byte gets a slot
-    // too, though it is only kept if it carries data (see below). Writing into
-    // a preallocated buffer avoids the array growth limit that push() hits.
+    // too, though it is only kept if it carries data (see below).
     const output = Buffer.allocUnsafe(Math.ceil((dataLength * 5) / 8));
-    let written = 0;
-    let bitsRead = 0;
-    let buffer = 0;
-
-    for (let position = 0; position < dataLength; position++) {
-      const byte = characters.indexOf(normalized.charAt(position));
-      if (byte === -1) {
-        throw this.invalidCharacter(original, position);
-      }
-
-      bitsRead += 5;
-
-      if (bitsRead >= 8) {
-        bitsRead -= 8;
-        output[written++] = buffer | (byte >> bitsRead);
-        buffer = (byte << (8 - bitsRead)) & 0xff;
-      } else {
-        buffer |= byte << (8 - bitsRead);
-      }
-    }
+    const read = this.readSymbols(normalized, original, dataLength, 0, output);
+    const { bitsRead, buffer } = read;
+    let { written } = read;
 
     // The encoder never leaves a whole character unpaired and always zeroes
     // its padding bits, so anything else could not have come from it.
@@ -362,27 +363,13 @@ export class CrockfordBase32 {
       return '';
     }
 
-    // ULID variant uses modulo-based encoding (right-to-left, padding left)
-    // Convert buffer to bigint
-    let value = 0n;
-    for (const byte of input) {
-      value = (value << 8n) | BigInt(byte);
-    }
-
-    // Use repeated division by 32 to extract base32 digits
-    const output: string[] = [];
-    while (value > 0n) {
-      const remainder = Number(value % 32n);
-      output.unshift(characters.charAt(remainder));
-      value /= 32n;
-    }
-
-    // Pad to the expected length based on input size
-    // Each base32 character encodes 5 bits, so n bytes = n*8 bits
-    // require ceil(n*8/5) characters
-    const expectedLength = Math.ceil((input.length * 8) / 5);
-
-    return output.join('').padStart(expectedLength, '0');
+    // The ULID variant writes the input as one big-endian number in
+    // ceil(n * 8 / 5) symbols. That is the same bit stream as the Crockford
+    // variant, with the zero padding at the front instead of the end.
+    const bits = input.length * 8;
+    const output = Buffer.allocUnsafe(Math.ceil(bits / 5));
+    this.writeSymbols(input, (5 - (bits % 5)) % 5, output);
+    return output.toString('latin1');
   }
 
   private static decodeUlid(
@@ -396,52 +383,73 @@ export class CrockfordBase32 {
       return options?.asNumber === true ? 0n : Buffer.from([]);
     }
 
-    // ULID variant uses modulo-based decoding (reverse of encoding)
-    // Treat the base32 string as a number in base 32
-    let value = 0n;
+    // The symbols hold one big-endian number, so its bits are right-aligned:
+    // the (n * 5) mod 8 bits that do not fill a whole byte come first, as a
+    // partial leading byte. Start that far into the first byte; the stream
+    // then ends on a byte boundary, filling every slot.
+    const bits = input.length * 5;
+    const leadingBits = bits % 8;
+    const output = Buffer.allocUnsafe(Math.ceil(bits / 8));
+    this.readSymbols(
+      input,
+      original,
+      input.length,
+      (8 - leadingBits) % 8,
+      output,
+    );
 
-    for (let position = 0; position < input.length; position++) {
-      const digit = characters.indexOf(input.charAt(position));
-      if (digit === -1) {
-        throw this.invalidCharacter(original, position);
-      }
-      value = value * 32n + BigInt(digit);
-    }
-
-    // Calculate expected output length based on input string length
-    // Each base32 character represents 5 bits, so n characters = n*5 bits
-    // We use floor because the encoder may have added padding characters
-    // to reach the expected length, creating extra bits we should ignore
-    const expectedBytes = Math.floor((input.length * 5) / 8);
-
-    // Convert bigint to byte array
-    const output: number[] = [];
-    let temp = value;
-    while (temp > 0n) {
-      output.unshift(Number(temp & 0xffn));
-      temp >>= 8n;
-    }
-
-    // For all-zero input the bigint loop emits no bytes, so seed one zero
-    // byte. The padding loop below then extends to expectedBytes when needed
-    // (e.g. "0000" -> two bytes); single-character "0" decodes to one byte
-    // even though expectedBytes is 0.
-    if (value === 0n) {
-      output.push(0);
-    }
-
-    // Pad with leading zeros to match expected length
-    while (output.length < expectedBytes) {
-      output.unshift(0);
-    }
-
-    const bytes = Buffer.from(output);
+    // A partial leading byte of zero bits is padding, so drop it, unless it is
+    // the only byte: "0" decodes to one zero byte. Non-zero bits there are
+    // data and stay as an extra leading byte ("ZZ" decodes to 03 FF).
+    const bytes =
+      leadingBits > 0 && output[0] === 0 && output.length > 1
+        ? output.subarray(1)
+        : output;
 
     if (options?.asNumber === true) {
       return this.asNumber(bytes);
     }
 
     return bytes;
+  }
+
+  /**
+   * Reads the first `length` symbols of the normalized input as a stream of
+   * bits, after `leadingBits` zero bits, and writes each whole byte into
+   * `output`, most significant bit first. Returns the number of bytes
+   * written, plus the bits of any trailing partial byte.
+   */
+  private static readSymbols(
+    input: string,
+    original: string,
+    length: number,
+    leadingBits: number,
+    output: Buffer,
+  ): { written: number; bitsRead: number; buffer: number } {
+    // Callers preallocate output: growing an array with push() fails past
+    // ~112M entries in V8.
+    let written = 0;
+    let bitsRead = leadingBits;
+    let buffer = 0;
+
+    for (let position = 0; position < length; position++) {
+      const byte = characters.indexOf(input.charAt(position));
+      if (byte === -1) {
+        throw this.invalidCharacter(original, position);
+      }
+
+      bitsRead += 5;
+
+      if (bitsRead >= 8) {
+        bitsRead -= 8;
+        output[written++] = buffer | (byte >> bitsRead);
+        buffer = (byte << (8 - bitsRead)) & 0xff;
+      } else {
+        buffer |= byte << (8 - bitsRead);
+      }
+    }
+
+    return { written, bitsRead, buffer };
   }
 
   /**
@@ -489,19 +497,31 @@ export class CrockfordBase32 {
       throw new Error('Input cannot be a negative number');
     }
 
-    const bytes = [];
-
-    while (input > 0n) {
-      bytes.unshift(Number(input & 0xffn));
-      input >>= 8n;
-    }
-
-    // Zero is one zero byte, matching Buffer.from([0x00])
-    return Buffer.from(bytes.length === 0 ? [0] : bytes);
+    // Convert once through hex: shifting off one byte at a time copies the
+    // remaining number on every step, which is quadratic. Zero becomes "00",
+    // one zero byte, matching Buffer.from([0x00]).
+    const hex = input.toString(16);
+    return Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, 'hex');
   }
 
   private static asNumber(bytes: Buffer): bigint {
-    // BigInt parses hex in linear time; shifting byte by byte is quadratic.
-    return bytes.length === 0 ? 0n : BigInt(`0x${bytes.toString('hex')}`);
+    return bytes.length === 0 ? 0n : this.parseHex(bytes.toString('hex'));
+  }
+
+  /**
+   * Parses a non-empty hex string as a bigint in O(n log n) time. Shifting
+   * in one byte at a time is quadratic, since every step copies the growing
+   * number, and so is BigInt() on a long hex string before Node 18. Splitting
+   * in halves keeps each parse short and each join a single shift.
+   */
+  private static parseHex(hex: string): bigint {
+    if (hex.length <= hexChunkLength) {
+      return BigInt(`0x${hex}`);
+    }
+
+    const split = hex.length >> 1;
+    const high = this.parseHex(hex.slice(0, split));
+    const low = this.parseHex(hex.slice(split));
+    return (high << BigInt((hex.length - split) * 4)) | low;
   }
 }
