@@ -8,6 +8,8 @@ const checkSymbols = characters + extraCheckSymbols;
 // Character codes, so encode() can write output bytes without string work.
 const alphabet = Buffer.from(characters, 'latin1');
 const checkAlphabet = Buffer.from(checkSymbols, 'latin1');
+// The longest hex string parseHex() passes to BigInt() in one piece.
+const hexChunkLength = 1024;
 
 type VariantWithChecksum =
   | { variant?: 'crockford'; checksum?: boolean }
@@ -503,7 +505,23 @@ export class CrockfordBase32 {
   }
 
   private static asNumber(bytes: Buffer): bigint {
-    // BigInt parses hex in linear time; shifting byte by byte is quadratic.
-    return bytes.length === 0 ? 0n : BigInt(`0x${bytes.toString('hex')}`);
+    return bytes.length === 0 ? 0n : this.parseHex(bytes.toString('hex'));
+  }
+
+  /**
+   * Parses a non-empty hex string as a bigint in O(n log n) time. Shifting
+   * in one byte at a time is quadratic, since every step copies the growing
+   * number, and so is BigInt() on a long hex string before Node 18. Splitting
+   * in halves keeps each parse short and each join a single shift.
+   */
+  private static parseHex(hex: string): bigint {
+    if (hex.length <= hexChunkLength) {
+      return BigInt(`0x${hex}`);
+    }
+
+    const split = hex.length >> 1;
+    const high = this.parseHex(hex.slice(0, split));
+    const low = this.parseHex(hex.slice(split));
+    return (high << BigInt((hex.length - split) * 4)) | low;
   }
 }

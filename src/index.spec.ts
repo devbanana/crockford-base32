@@ -9,6 +9,7 @@ import {
 import { Buffer } from 'buffer';
 import { performance } from 'perf_hooks';
 import * as vm from 'vm';
+import { repeatBlock } from './test-helpers';
 
 describe('Base32Encoder', () => {
   describe('when encoding', () => {
@@ -156,11 +157,13 @@ describe('Base32Encoder', () => {
       // this size. Converting it in one pass takes well under a second, and
       // the limit leaves room for slow machines and coverage instrumentation.
       const limitMs = 5000;
-      const bytes = Buffer.alloc(1024 * 1024);
-      for (let index = 0; index < bytes.length; index++) {
-        bytes[index] = (index * 131 + 17) % 256 || 1;
+      // 1 KiB doubled 10 times. A non-zero first byte keeps the bigint at the
+      // full length, so it encodes the same as the bytes.
+      const block = Buffer.alloc(1024);
+      for (let index = 0; index < block.length; index++) {
+        block[index] = (index * 131 + 17) % 256 || 1;
       }
-      const value = BigInt(`0x${bytes.toString('hex')}`);
+      const { bytes, value } = repeatBlock(block, 10);
 
       const start = performance.now();
       const crockford = CrockfordBase32.encode(value);
@@ -722,6 +725,31 @@ describe('Base32Encoder', () => {
     it('can return a number', () => {
       expect(CrockfordBase32.decode('81X0', { asNumber: true })).toBe(16_506n);
     });
+
+    it.each([1, 511, 512, 513, 1000, 2049, 4096])(
+      'returns the number for %i bytes in both variants',
+      (length: number) => {
+        // Long values are parsed in pieces; these lengths fall on both sides
+        // of the piece size and need several levels of joining.
+        const bytes = Buffer.alloc(length);
+        for (let index = 0; index < length; index++) {
+          bytes[index] = (index * 197 + (index >> 3)) % 256;
+        }
+        const expected = BigInt(`0x${bytes.toString('hex')}`);
+
+        expect(
+          CrockfordBase32.decode(CrockfordBase32.encode(bytes), {
+            asNumber: true,
+          }),
+        ).toBe(expected);
+        expect(
+          CrockfordBase32.decode(
+            CrockfordBase32.encode(bytes, { variant: 'ulid' }),
+            { variant: 'ulid', asNumber: true },
+          ),
+        ).toBe(expected);
+      },
+    );
 
     it('rejects any invalid base 32 character', () => {
       expect(() => CrockfordBase32.decode('T&ZQ')).toThrowError(

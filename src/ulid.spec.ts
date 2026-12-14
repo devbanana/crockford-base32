@@ -1,6 +1,7 @@
 import { CrockfordBase32 } from './index';
 import { Buffer } from 'buffer';
 import { performance } from 'perf_hooks';
+import { repeatBlock } from './test-helpers';
 
 const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
@@ -265,7 +266,12 @@ describe('ULID variant', () => {
       // takes well under a second. The limit leaves room for slow machines
       // and coverage instrumentation.
       const limitMs = 5000;
-      const bytes = randomBytes(createRandom(1), mebibyte);
+      // A random 1 KiB block doubled 10 times, so the expected number is
+      // built without parsing a long hex string (quadratic before Node 18).
+      const { bytes, value } = repeatBlock(
+        randomBytes(createRandom(1), 1024),
+        10,
+      );
 
       const run = timed(() => {
         const encoded = CrockfordBase32.encode(bytes, ulid);
@@ -279,7 +285,7 @@ describe('ULID variant', () => {
       expect(run.ms).toBeLessThan(limitMs);
       expect(run.result.encoded.length).toBe(Math.ceil((mebibyte * 8) / 5));
       expect(run.result.decoded.equals(bytes)).toBe(true);
-      expect(run.result.value).toBe(toBigInt(bytes));
+      expect(run.result.value).toBe(value);
     });
 
     it('matches the crockford variant when no padding is needed', () => {
