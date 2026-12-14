@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the only limit is V8's maximum string length (about 320 MiB of input).
   `decode()` gets the same treatment, and decoding with `asNumber` is now
   linear rather than quadratic in the input length.
+- `encode()` and `decode()` with `{ variant: 'ulid' }` took quadratic time,
+  so a 128 KiB input took about 45 seconds to encode and a few MiB
+  effectively hung. Both now stream bits in a single pass, like the
+  Crockford variant, and handle 1 MiB in about 100 ms. Output is unchanged
+  ([#18](https://github.com/devbanana/crockford-base32/issues/18)).
 
 ## [2.2.0] - 2026-12-01
 
