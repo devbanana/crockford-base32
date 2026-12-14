@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A [browser playground](https://devbanana.github.io/crockford-base32/),
+  linked from the README, for encoding and decoding text, hex, integers,
+  and files with every option, with a code snippet for each result and a
+  keyboard- and screen-reader-friendly view of how symbols map to bits
+  and bytes. It is published to GitHub Pages with each release and is not
+  part of the npm package.
+
 ## [2.2.0] - 2026-12-01
 
 ### Added
