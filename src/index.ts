@@ -495,15 +495,11 @@ export class CrockfordBase32 {
       throw new Error('Input cannot be a negative number');
     }
 
-    const bytes = [];
-
-    while (input > 0n) {
-      bytes.unshift(Number(input & 0xffn));
-      input >>= 8n;
-    }
-
-    // Zero is one zero byte, matching Buffer.from([0x00])
-    return Buffer.from(bytes.length === 0 ? [0] : bytes);
+    // Convert once through hex: shifting off one byte at a time copies the
+    // remaining number on every step, which is quadratic. Zero becomes "00",
+    // one zero byte, matching Buffer.from([0x00]).
+    const hex = input.toString(16);
+    return Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, 'hex');
   }
 
   private static asNumber(bytes: Buffer): bigint {

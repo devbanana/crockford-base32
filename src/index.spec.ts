@@ -7,6 +7,7 @@ import {
   NonCanonicalInputError,
 } from './index';
 import { Buffer } from 'buffer';
+import { performance } from 'perf_hooks';
 import * as vm from 'vm';
 
 describe('Base32Encoder', () => {
@@ -124,6 +125,51 @@ describe('Base32Encoder', () => {
       expect(
         CrockfordBase32.isValid(encoded, { checksum: true, strict: true }),
       ).toBe(true);
+    });
+  });
+
+  describe('when encoding a bigint', () => {
+    it.each`
+      value                   | hex
+      ${1n}                   | ${'01'}
+      ${0xfn}                 | ${'0f'}
+      ${0x10n}                | ${'10'}
+      ${0xfffn}               | ${'0fff'}
+      ${0x1000n}              | ${'1000'}
+      ${0x1_0000_0000_0000n}  | ${'01000000000000'}
+      ${0xff_ffff_ffff_ffffn} | ${'ffffffffffffff'}
+    `(
+      'encodes $value as the bytes 0x$hex',
+      ({ value, hex }: { value: bigint; hex: string }) => {
+        const bytes = Buffer.from(hex, 'hex');
+        expect(CrockfordBase32.encode(value)).toBe(
+          CrockfordBase32.encode(bytes),
+        );
+        expect(CrockfordBase32.encode(value, { variant: 'ulid' })).toBe(
+          CrockfordBase32.encode(bytes, { variant: 'ulid' }),
+        );
+      },
+    );
+
+    it('encodes a 1 MiB bigint in linear time', () => {
+      // Taking the bigint apart a byte at a time is quadratic: minutes at
+      // this size. Converting it in one pass takes well under a second, and
+      // the limit leaves room for slow machines and coverage instrumentation.
+      const limitMs = 5000;
+      const bytes = Buffer.alloc(1024 * 1024);
+      for (let index = 0; index < bytes.length; index++) {
+        bytes[index] = (index * 131 + 17) % 256 || 1;
+      }
+      const value = BigInt(`0x${bytes.toString('hex')}`);
+
+      const start = performance.now();
+      const crockford = CrockfordBase32.encode(value);
+      const ulid = CrockfordBase32.encode(value, { variant: 'ulid' });
+      const elapsed = performance.now() - start;
+
+      expect(elapsed).toBeLessThan(limitMs);
+      expect(crockford).toBe(CrockfordBase32.encode(bytes));
+      expect(ulid).toBe(CrockfordBase32.encode(bytes, { variant: 'ulid' }));
     });
   });
 

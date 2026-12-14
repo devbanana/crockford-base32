@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   effectively hung. Both now stream bits in a single pass, like the
   Crockford variant, and handle 1 MiB in about 100 ms. Output is unchanged
   ([#18](https://github.com/devbanana/crockford-base32/issues/18)).
+- `encode()` took quadratic time to turn a large bigint into bytes, so a
+  64 KiB bigint took over half a second and 1 MiB took minutes. It now
+  converts the bigint in one pass, in both variants.
 
 ## [2.2.0] - 2026-12-01
 
