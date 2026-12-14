@@ -2,6 +2,8 @@
 
 An implementation of Douglas Crockford's [Base 32 encoding algorithm](https://www.crockford.com/base32.html).
 
+Try it in your browser in the [playground](https://devbanana.github.io/crockford-base32/).
+
 ## Installation
 
 ```bash
