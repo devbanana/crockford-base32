@@ -11,7 +11,7 @@
     "test:cov": "jest --coverage",
     "lint": "eslint \"{src,site/src}/**/*.ts\" --fix",
     "format": "prettier --write \"{src,site/src}/**/*.ts\" site/index.html",
-    "site:build": "tsc -p site/tsconfig.json && esbuild site/src/main.ts --bundle --minify --target=es2020 --outfile=site/dist/playground.js && cp site/index.html site/dist/",
+    "site:build": "tsc -p site/tsconfig.json && esbuild site/src/main.ts --bundle --minify --target=es2020 --outfile=site/dist/playground.js && cp site/index.html site/og-image.png site/dist/",
     "site:serve": "npm run site:build && npx --yes http-server@14.1.1 site/dist -p 8032 -c-1"
   },
   "repository": {

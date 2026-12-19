@@ -111,6 +111,7 @@ npm run site:serve      # Build, then serve site/dist/ on http://localhost:8032
 - `site/src/explorer.ts` - The bit explorer: the symbol, bit, and byte rows, their screen reader labels, and keyboard movement. Tested in `explorer.spec.ts`.
 - `site/src/main.ts` - DOM glue only, with no tests. Keep logic out of it: put anything testable in `playground.ts` or `explorer.ts` and call it from here.
 - `site/index.html` - Markup and CSS.
+- `site/og-image.png` - The 1200×630 link-preview card, used by the page's Open Graph tags and as the repository's social preview (uploaded by hand in the GitHub settings). Rendered from `site/og/card.html` by `site/og/render.sh` (needs Google Chrome) and committed, so CI doesn't render it. Re-run the script and commit the PNG when the card changes.
 
 Behavior worth knowing before changing it:
 - Switching mode or input format never changes the encoded output: input is rewritten in the new format, carried across as an in-memory file, or cleared when that isn't possible.
