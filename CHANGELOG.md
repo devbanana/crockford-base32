@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-19
+
+### Added
+
+- A [browser playground](https://devbanana.github.io/crockford-base32/),
+  linked from the README, for encoding and decoding text, hex, integers,
+  and files with every option, with a code snippet for each result and a
+  keyboard- and screen-reader-friendly view of how symbols map to bits
+  and bytes. It is published to GitHub Pages with each release and is not
+  part of the npm package.
+
+### Fixed
+
+- `encode()` no longer throws `RangeError: Invalid array length` for inputs
+  larger than about 67 MiB ([#17](https://github.com/devbanana/crockford-base32/issues/17)).
+  It now writes into a preallocated buffer instead of growing an array, so
+  the only limit is V8's maximum string length (about 320 MiB of input).
+  `decode()` gets the same treatment, and decoding with `asNumber` no
+  longer builds its result one byte at a time.
+- `encode()` and `decode()` with `{ variant: 'ulid' }` took quadratic time,
+  so a 128 KiB input took about 45 seconds to encode and a few MiB
+  effectively hung. Both now stream bits in a single pass, like the
+  Crockford variant, and handle 1 MiB in about 100 ms. Output is unchanged
+  ([#18](https://github.com/devbanana/crockford-base32/issues/18)).
+- `encode()` took quadratic time to turn a large bigint into bytes, so a
+  64 KiB bigint took over half a second and 1 MiB took minutes. It now
+  converts the bigint in one pass, in both variants.
+- Decoding with `asNumber: true` took quadratic time on Node 14 and 16,
+  whose `BigInt()` parses long hex strings in quadratic time: a 1 MiB
+  value took about 43 seconds on Node 14. It now parses in pieces and
+  takes O(n log n) time on every supported version.
+
 ## [2.2.0] - 2026-12-01
 
 ### Added
@@ -147,7 +179,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ability to encode a number to base 32
 - Ability to decode a base 32 string to a buffer
 
-[unreleased]: https://github.com/devbanana/crockford-base32/compare/2.2.0...HEAD
+[unreleased]: https://github.com/devbanana/crockford-base32/compare/2.2.1...HEAD
+[2.2.1]: https://github.com/devbanana/crockford-base32/compare/2.2.0...2.2.1
 [2.2.0]: https://github.com/devbanana/crockford-base32/compare/2.1.0...2.2.0
 [2.1.0]: https://github.com/devbanana/crockford-base32/compare/2.0.0...2.1.0
 [2.0.0]: https://github.com/devbanana/crockford-base32/compare/1.1.0...2.0.0

@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This is a TypeScript implementation of Douglas Crockford's Base 32 encoding algorithm (https://www.crockford.com/base32.html). The library provides encoding and decoding capabilities for Buffers, Uint8Arrays, numbers, and bigints. (Uint8Array is accepted by `encode()` only; `decode()` returns a Buffer.) It supports Crockford's optional check symbol, a strict canonical-only decode mode, and a ULID-compatible variant.
 
+The repository also holds a browser playground in `site/`, published to GitHub Pages. It is not part of the npm package (see [Playground](#playground)).
+
 ## Development Commands
 
 ### Build
@@ -21,7 +23,7 @@ npm run test:cov        # Run tests with coverage report
 npm run test:types      # Build, then type-check test-d/ against the published lib/index.d.ts
 ```
 
-The project uses Jest with ts-jest preset. Public type contracts (overloads, variant/checksum rules) are asserted at compile time in `test-d/public-api.ts`; add assertions there when changing the public API types. Coverage thresholds are set to 100% for branches, functions, lines, and statements.
+The project uses Jest with ts-jest preset. Public type contracts (overloads, variant/checksum rules) are asserted at compile time in `test-d/public-api.ts`; add assertions there when changing the public API types. Coverage thresholds are set to 100% for branches, functions, lines, and statements. Jest also runs the playground's specs in `site/src/`, and they count toward the same thresholds.
 
 To run a single test file:
 ```bash
@@ -35,11 +37,11 @@ npx jest -t "test name pattern"
 
 ### Linting and Formatting
 ```bash
-npm run lint            # Run ESLint with auto-fix
-npm run format          # Format code with Prettier
+npm run lint            # Run ESLint with auto-fix on src/ and site/src/
+npm run format          # Format src/, site/src/, and site/index.html with Prettier
 ```
 
-ESLint is configured with TypeScript-specific rules and Prettier integration. The parser uses `tsconfig.eslint.json` for type-aware linting.
+ESLint is configured with TypeScript-specific rules and Prettier integration. The parser uses `tsconfig.eslint.json` for type-aware linting: it covers `src/` and `site/src/` and adds the DOM types the playground needs. `test-d/` is left out, as its type assertions are unused by design.
 
 ## Code Architecture
 
@@ -95,3 +97,24 @@ API misuse (negative or unsafe numbers passed to `encode()`, `checksum`/`strict`
 5. **Buffer Immutability**: The encode method copies input Buffers and Uint8Arrays into a new Buffer to avoid modifying the original.
 
 6. **Error Path Cost**: Keep the decode hot path fast. Work that only error reporting needs (such as mapping a position back to the original input) belongs on the throw path.
+
+## Playground
+
+`site/` is an interactive page for encoding and decoding in the browser, deployed to GitHub Pages by `.github/workflows/pages.yml` when a release tag is pushed, so it always matches the published package. It imports the library from `src/` directly.
+
+```bash
+npm run site:build      # Type-check site/ and bundle it with esbuild into site/dist/
+npm run site:serve      # Build, then serve site/dist/ on http://localhost:8032
+```
+
+- `site/src/playground.ts` - Pure logic: running encode/decode for a `PlaygroundState`, converting input between formats, URL hash state, code snippets, and download names. Fully unit-tested in `playground.spec.ts`. It uses the `buffer` package, so it runs in the browser and under Jest alike.
+- `site/src/explorer.ts` - The bit explorer: the symbol, bit, and byte rows, their screen reader labels, and keyboard movement. Tested in `explorer.spec.ts`.
+- `site/src/main.ts` - DOM glue only, with no tests. Keep logic out of it: put anything testable in `playground.ts` or `explorer.ts` and call it from here.
+- `site/index.html` - Markup and CSS.
+- `site/og-image.png` - The 1200×630 link-preview card, used by the page's Open Graph tags and as the repository's social preview (uploaded by hand in the GitHub settings). Rendered from `site/og/card.html` by `site/og/render.sh` (needs Google Chrome) and committed, so CI doesn't render it. Re-run the script and commit the PNG when the card changes.
+
+Behavior worth knowing before changing it:
+- Switching mode or input format never changes the encoded output: input is rewritten in the new format, carried across as an in-memory file, or cleared when that isn't possible.
+- Files stay out of the URL. Typed input goes in the hash until the hash would pass 8192 characters, after which only the settings are recorded.
+- Limits: 10 MiB of binary data (files to encode, decoded output), 20 MiB of Base32 files to decode. Long results show a preview; Copy and Download always get the whole value. The bit explorer covers up to 200 symbols.
+- The page is built to work with screen readers (VoiceOver is the reference). The explorer is three list boxes using `aria-activedescendant`; row ends and item boundaries are signalled with short tones rather than live regions. Check changes with a screen reader, not only visually.
