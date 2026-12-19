@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<!--
+  The social card for the playground and the repository (1200×630).
+  Render it to site/og-image.png with site/og/render.sh.
+  Styled after the playground's dark theme and bit explorer, with stronger
+  tints so they hold up when the card is shown small.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Crockford Base32 social card</title>
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:wght@400;700&display=block"
+    />
+    <style>
+      :root {
+        --paper: #101826;
+        --surface: #172133;
+        --ink: #e8edf5;
+        --muted: #9aa8bc;
+        --rule: #3a4d6b;
+        --tint-a: #2b4f8e;
+        --tint-b: #7d2c5a;
+        --sans: 'Atkinson Hyperlegible Next', system-ui, sans-serif;
+        --mono: 'Atkinson Hyperlegible Mono', ui-monospace, monospace;
+        --cell: 24px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 56px;
+        padding: 0 52px;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: var(--sans);
+      }
+      h1 {
+        margin: 0;
+        font-size: 88px;
+        font-weight: 700;
+        line-height: 1;
+        letter-spacing: -0.01em;
+      }
+      p {
+        margin: 14px 0 0;
+        font-size: 40px;
+        color: var(--muted);
+      }
+      .explorer {
+        display: grid;
+        grid-template-columns: 136px repeat(40, var(--cell));
+        grid-template-rows: 88px 52px 88px;
+        row-gap: 8px;
+      }
+      .row-name {
+        grid-column: 1;
+        align-self: center;
+        font-size: 24px;
+        font-weight: 700;
+        color: var(--muted);
+      }
+      .xi {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        margin: 0 3px;
+        border: 2px solid var(--rule);
+        border-radius: 8px;
+        background: var(--surface);
+        line-height: 1.1;
+      }
+      .xi b {
+        font: 600 40px/1.1 var(--mono);
+      }
+      .xi small {
+        font: 400 20px/1.2 var(--mono);
+        color: var(--muted);
+      }
+      .xi.tint-a small,
+      .xi.tint-b small {
+        color: var(--ink);
+        opacity: 0.8;
+      }
+      .xi.bit {
+        margin: 0;
+        border-width: 2px 0;
+        border-radius: 0;
+        font: 400 24px/1 var(--mono);
+      }
+      .xi.bit.edge-start {
+        border-left-width: 2px;
+        border-radius: 8px 0 0 8px;
+      }
+      .xi.bit.edge-end {
+        border-right-width: 2px;
+        border-radius: 0 8px 8px 0;
+      }
+      /* Where each symbol's five bits begin. */
+      .xi.bit.first {
+        border-left: 4px solid var(--ink);
+      }
+      .tint-a {
+        background: var(--tint-a);
+      }
+      .tint-b {
+        background: var(--tint-b);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Crockford Base32</h1>
+      <p>Playground</p>
+    </header>
+    <div class="explorer" id="explorer"></div>
+    <script>
+      const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+      const text = 'Hello';
+      const bytes = [...text].map(c => c.charCodeAt(0));
+      const bits = bytes.flatMap(b =>
+        [...b.toString(2).padStart(8, '0')].map(Number),
+      );
+      if (bits.length % 5 !== 0) throw new Error('The card assumes no padding');
+
+      const explorer = document.getElementById('explorer');
+      const add = (row, column, span, className, face, detail) => {
+        const node = document.createElement('div');
+        node.className = className;
+        node.style.gridRow = String(row);
+        node.style.gridColumn = `${column + 2} / span ${span}`;
+        if (detail === undefined) {
+          node.textContent = face;
+        } else {
+          node.append(document.createElement('b'), document.createElement('small'));
+          node.firstChild.textContent = face;
+          node.lastChild.textContent = detail;
+        }
+        explorer.append(node);
+      };
+      ['Bytes', 'Bits', 'Symbols'].forEach((name, i) => {
+        const label = document.createElement('span');
+        label.className = 'row-name';
+        label.style.gridRow = String(i + 1);
+        label.textContent = name;
+        explorer.append(label);
+      });
+
+      const tint = bit => (Math.floor(bit / 8) % 2 === 0 ? 'tint-a' : 'tint-b');
+      bytes.forEach((value, i) => {
+        const hex = `0x${value.toString(16).toUpperCase().padStart(2, '0')}`;
+        add(1, i * 8, 8, `xi ${tint(i * 8)}`, text[i], hex);
+      });
+      bits.forEach((value, i) => {
+        const classes = ['xi', 'bit', tint(i)];
+        if (i === 0) classes.push('edge-start');
+        else if (i % 5 === 0) classes.push('first');
+        if (i === bits.length - 1) classes.push('edge-end');
+        add(2, i, 1, classes.join(' '), String(value));
+      });
+      for (let i = 0; i < bits.length; i += 5) {
+        const value = parseInt(bits.slice(i, i + 5).join(''), 2);
+        add(3, i, 5, 'xi', ALPHABET[value], String(value));
+      }
+    </script>
+  </body>
+</html>
