@@ -61,8 +61,8 @@ declare class URLSearchParams {
 type InputError = { error: string };
 
 const MAX_BINARY_BYTES = 10 * 1024 * 1024;
-// A decimal integer for more bytes than this is unreadable and slow to compute.
-const MAX_NUMBER_BYTES = 1024;
+// A decimal integer for more bytes than this is too long to read.
+const MAX_INTEGER_BYTES = 125;
 
 const MAX_DECODE_FILE_BYTES = 20 * 1024 * 1024;
 
@@ -183,7 +183,7 @@ function formatBytes(bytes: Buffer, to: PlaygroundState['format']): string {
   }
   if (to === 'number') {
     // A leading zero byte would be lost, changing the encoded output.
-    return bytes.length > MAX_NUMBER_BYTES ||
+    return bytes.length > MAX_INTEGER_BYTES ||
       (bytes.length > 1 && bytes[0] === 0)
       ? ''
       : BigInt(`0x${bytes.toString('hex')}`).toString();
@@ -300,7 +300,7 @@ function decode(state: PlaygroundState): RunResult | null {
       hex,
       text: decodeText(bytes),
       number:
-        bytes.length <= MAX_NUMBER_BYTES
+        bytes.length <= MAX_INTEGER_BYTES
           ? BigInt(`0x0${hex}`).toString()
           : null,
       byteLength: bytes.length,

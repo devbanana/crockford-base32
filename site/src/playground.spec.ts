@@ -386,23 +386,22 @@ describe('file input', () => {
 });
 
 describe('decoding large input', () => {
-  // A decimal integer for kilobytes of data is unreadable, and converting it
-  // takes time that grows faster than the input.
-  it('gives the integer for up to 1024 bytes', () => {
-    const encoded = CrockfordBase32.encode(Buffer.alloc(1024, 0xab));
+  // A decimal integer for more bytes than this is too long to read.
+  it('gives the integer for up to 125 bytes', () => {
+    const encoded = CrockfordBase32.encode(Buffer.alloc(125, 0xab));
     const result = run(state({ mode: 'decode', input: encoded }));
-    expect(result).toMatchObject({ ok: true, byteLength: 1024 });
+    expect(result).toMatchObject({ ok: true, byteLength: 125 });
     expect(result?.ok && result.mode === 'decode' && result.number).toBe(
-      BigInt(`0x${'ab'.repeat(1024)}`).toString(),
+      BigInt(`0x${'ab'.repeat(125)}`).toString(),
     );
   });
 
-  it('leaves the integer out above 1024 bytes', () => {
-    const encoded = CrockfordBase32.encode(Buffer.alloc(1025, 0xab));
+  it('leaves the integer out above 125 bytes', () => {
+    const encoded = CrockfordBase32.encode(Buffer.alloc(126, 0xab));
     expect(run(state({ mode: 'decode', input: encoded }))).toMatchObject({
       ok: true,
-      byteLength: 1025,
-      hex: 'AB'.repeat(1025),
+      byteLength: 126,
+      hex: 'AB'.repeat(126),
       number: null,
     });
   });
@@ -496,13 +495,13 @@ describe('convertInput', () => {
     });
   });
 
-  it('converts to an integer only up to 1 KB, like decoding', () => {
+  it('converts to an integer only up to 125 bytes, like decoding', () => {
     const hex = (n: number) => 'AB'.repeat(n);
-    expect(convertInput(hex(1024), 'hex', 'number')).toBe(
-      BigInt(`0x${hex(1024)}`).toString(),
+    expect(convertInput(hex(125), 'hex', 'number')).toBe(
+      BigInt(`0x${hex(125)}`).toString(),
     );
-    expect(convertInput(hex(1025), 'hex', 'number')).toBe('');
-    expect(convertInput('a'.repeat(1025), 'text', 'number')).toBe('');
+    expect(convertInput(hex(126), 'hex', 'number')).toBe('');
+    expect(convertInput('a'.repeat(126), 'text', 'number')).toBe('');
   });
 
   it('round-trips text that keeps a byte order mark', () => {
@@ -595,11 +594,11 @@ describe('convertFile', () => {
     expect(convertFile(Buffer.alloc(100 * KB + 1, 'a'), 'text')).toBe('');
   });
 
-  it('converts to an integer up to 1 KB', () => {
-    expect(convertFile(new Uint8Array(KB).fill(0xab), 'number')).toBe(
-      BigInt(`0x${'ab'.repeat(KB)}`).toString(),
+  it('converts to an integer up to 125 bytes', () => {
+    expect(convertFile(new Uint8Array(125).fill(0xab), 'number')).toBe(
+      BigInt(`0x${'ab'.repeat(125)}`).toString(),
     );
-    expect(convertFile(new Uint8Array(KB + 1).fill(0xab), 'number')).toBe('');
+    expect(convertFile(new Uint8Array(126).fill(0xab), 'number')).toBe('');
   });
 
   it('leaves the file bytes untouched', () => {

@@ -692,8 +692,6 @@ function hexBytes(hex: string): Uint8Array {
   return bytes;
 }
 
-// Keep the decimal display threshold independent of the available preview width.
-const MAX_INTEGER_BYTES = 125;
 const PREVIEW_LINES = 4;
 // Bound layout work even for long runs of combining or zero-width characters.
 const MAX_PREVIEW_UNITS = 4096;
@@ -927,7 +925,7 @@ function renderResult(state: PlaygroundState, result: RunResult | null): void {
   facts.append(
     ...(result.text === null ? [] : fact('Text', preview(result.text, 'text'))),
     ...fact('Hex', preview(result.hex, 'hex')),
-    ...(result.number !== null && result.byteLength <= MAX_INTEGER_BYTES
+    ...(result.number !== null
       ? fact('Integer', [document.createTextNode(result.number)])
       : []),
     ...(result.canonical === null
